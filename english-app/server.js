@@ -12,7 +12,11 @@ const PORT = Number(process.env.PORT) || 3000;
 
 const production = process.env.NODE_ENV === 'production';
 if (production && (!process.env.JWT_SECRET || process.env.JWT_SECRET.length < 32 || !process.env.ADMIN_KEY || process.env.ADMIN_KEY.length < 16)) {
-  throw new Error('Production requires JWT_SECRET (32+ chars) and ADMIN_KEY (16+ chars).');
+  if (!process.env.NETLIFY_SERVER) {
+    throw new Error('Production requires JWT_SECRET (32+ chars) and ADMIN_KEY (16+ chars).');
+  }
+  // Temporary fallback on Netlify: random per-instance secrets until JWT_SECRET/ADMIN_KEY are set.
+  console.warn('[config] JWT_SECRET and/or ADMIN_KEY missing or too short — using temporary random values. Set them in Netlify environment variables.');
 }
 const SECRET = process.env.JWT_SECRET || crypto.randomBytes(48).toString('hex');
 const ADMIN = process.env.ADMIN_KEY || crypto.randomBytes(24).toString('hex');
@@ -1284,6 +1288,10 @@ app.get('/api/admin/stats', admin, wrap(async (req, res) => res.json({
 
 app.use('/api', (req, res) => res.status(404).json({ error: 'المسار غير موجود.' }));
 app.use(express.static(path.join(__dirname, 'public'), { maxAge: production ? '1h' : 0 }));
+app.get(/^\/(?!api\/).*/, (req, res, next) => {
+  if (!req.accepts('html')) return next();
+  res.sendFile(path.join(__dirname, 'public', 'index.html'));
+});
 app.use((error, req, res, next) => {
   console.error('[server error]', error?.message || error);
   if (res.headersSent) return next(error);
@@ -1312,9 +1320,12 @@ if (process.argv.includes('--seed-only')) {
     server.close(() => { clearTimeout(forceTimer); db.close().finally(() => process.exit(0)); });
     if (typeof server.closeAllConnections === 'function') server.closeAllConnections();
   }
-  process.on('SIGTERM', () => shutdown('SIGTERM'));
-  process.on('SIGINT', () => shutdown('SIGINT'));
   process.on('unhandledRejection', reason => console.error('[unhandledRejection]', reason?.message || reason));
-  process.on('uncaughtException', err => { console.error('[uncaughtException]', err?.message || err); shutdown('uncaughtException'); });
+  // On Netlify Server the platform manages shutdown (see netlify/server/index.mjs).
+  if (!process.env.NETLIFY_SERVER) {
+    process.on('SIGTERM', () => shutdown('SIGTERM'));
+    process.on('SIGINT', () => shutdown('SIGINT'));
+    process.on('uncaughtException', err => { console.error('[uncaughtException]', err?.message || err); shutdown('uncaughtException'); });
+  }
   module.exports = { app, db, server, ready };
 }
