@@ -20,7 +20,7 @@ button{font:inherit;color:inherit;border:0;background:none;cursor:pointer}
 .ring{width:84px;height:84px;border-radius:50%;display:grid;place-items:center;font-weight:800;font-size:20px}
 .ring span{background:#eef6fd;width:62px;height:62px;border-radius:50%;display:grid;place-items:center}
 #path{flex:1;overflow-y:auto;padding:10px 0 30px}
-.node{display:flex;flex-direction:column;align-items:center;width:130px;margin-bottom:26px;font-weight:700}
+.node{display:flex;flex-direction:column;align-items:center;width:130px;margin-bottom:26px;font-weight:700;text-align:center}
 .node .c{width:96px;height:96px;border-radius:50%;border:5px solid var(--dim);background:#1d3447;display:grid;place-items:center;font-size:46px;margin:4px 0}
 .stars{color:var(--dim);letter-spacing:2px;font-size:20px}.stars .g{color:#ffc400}
 .nav{display:flex;border-top:1px solid var(--dim);padding:8px 0 6px}
@@ -35,8 +35,8 @@ button{font:inherit;color:inherit;border:0;background:none;cursor:pointer}
 .side{position:absolute;top:14px;display:flex;flex-direction:column;gap:18px;align-items:center;font-size:26px}
 .side.l{left:22px}.side.r{right:22px}
 .em{font-size:130px;text-align:center;margin-top:30px;line-height:1.1}
-.en{font-size:46px;font-weight:800;text-align:center;margin-top:18px}
-.ar{font-size:34px;font-weight:800;color:var(--bl);text-align:center;margin-top:8px}
+.en{font-size:46px;font-weight:800;text-align:center;margin-top:18px;padding:0 54px}
+.ar{font-size:34px;font-weight:800;color:var(--bl);text-align:center;margin-top:8px;padding:0 14px}
 .df{display:flex;justify-content:center;align-items:center;gap:16px;color:var(--mu);font-size:18px;margin-top:10px;padding:0 14px;text-align:center}
 .entg{border:2px solid var(--dim);border-radius:20px;padding:5px 14px;font-weight:800;font-size:15px;color:var(--mu)}
 .cnt2{position:absolute;bottom:14px;width:100%;text-align:center;color:var(--mu)}
@@ -44,7 +44,7 @@ button{font:inherit;color:inherit;border:0;background:none;cursor:pointer}
 .foot .nx{flex:1;background:var(--bl);color:#fff;font-weight:800;font-size:20px;border-radius:40px;padding:18px}
 .foot .nx:disabled{opacity:.35}
 .foot .bk{width:56px;background:var(--card);border-radius:50%;font-size:22px}
-.wd{text-align:center;margin:18px 10px 0;direction:ltr;font-size:44px;font-weight:800;line-height:1.5}
+.wd{text-align:center;margin:18px 10px 0;direction:ltr;font-size:44px;font-weight:800;line-height:1.5;padding:0 46px}
 .wd.s{font-size:32px}
 .w{display:inline-block;margin:0 9px;white-space:nowrap}
 .l{display:inline-block;min-width:.5em;border-bottom:4px solid var(--dim);margin:0 2px;color:var(--dim);border-radius:2px}
@@ -55,109 +55,1020 @@ button{font:inherit;color:inherit;border:0;background:none;cursor:pointer}
 .hint{text-align:center;font-size:26px;color:var(--mu);margin-top:6px}
 .hint b{color:var(--bl)}
 .ghost{position:absolute;opacity:0;pointer-events:none;left:0;top:0;width:1px;height:1px}
-.done{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;text-align:center}
+.done{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;text-align:center;padding:20px}
 .done .stars{font-size:44px}
-.toast{position:fixed;bottom:90px;left:50%;transform:translateX(-50%);background:var(--card);padding:10px 18px;border-radius:20px;font-weight:700;z-index:9}
+.toast{position:fixed;bottom:90px;left:50%;transform:translateX(-50%);background:var(--card);padding:10px 18px;border-radius:20px;font-weight:700;z-index:20}
 .sv{padding:10px 14px;overflow:auto;flex:1}
-.sv div{background:var(--card);border-radius:16px;padding:12px 16px;margin-bottom:8px;display:flex;justify-content:space-between;font-weight:700}
+.sv .row{background:var(--card);border-radius:16px;padding:12px 16px;margin-bottom:8px;display:flex;justify-content:space-between;align-items:center;font-weight:700;gap:10px}
+.opt{background:var(--card);border:2px solid transparent;border-radius:18px;padding:14px 16px;font-weight:700;font-size:18px;text-align:center;width:100%}
+.opt.good{border-color:var(--ok);background:rgba(52,199,89,.18)}
+.opt.bad{border-color:var(--er);background:rgba(255,69,58,.18)}
+.modalbg{position:fixed;inset:0;background:rgba(0,0,0,.65);display:flex;align-items:flex-end;justify-content:center;z-index:15}
+.modal{width:100%;max-width:480px;background:var(--bg);border-top-left-radius:26px;border-top-right-radius:26px;padding:18px 16px 24px;max-height:85vh;overflow-y:auto;border-top:1px solid var(--dim)}
+.vc{background:var(--card);border:2px solid var(--dim);border-radius:18px;padding:12px 14px;display:flex;justify-content:space-between;align-items:center;gap:10px;margin-bottom:10px}
+.vc.on{border-color:var(--bl)}
+.wchip{background:var(--card);border-radius:12px;padding:6px 10px;font-weight:700;font-size:15px}
+.auth-screen{position:fixed;inset:0;overflow-y:auto;display:flex;align-items:center;justify-content:center;padding:24px 16px;background:radial-gradient(circle at 85% 12%,rgba(79,140,255,.18),transparent 42%),radial-gradient(circle at 12% 88%,rgba(43,139,224,.14),transparent 40%),var(--bg);z-index:10}
+.auth-card{width:100%;max-width:430px;background:var(--card);border:1px solid var(--dim);border-radius:28px;padding:28px 24px 24px;box-shadow:0 24px 60px rgba(0,0,0,.38);animation:authIn .36s cubic-bezier(.16,1,.3,1);direction:rtl}
+@keyframes authIn{from{opacity:0;transform:translateY(14px) scale(.985)}to{opacity:1;transform:translateY(0) scale(1)}}
+.auth-head{text-align:center;margin-bottom:20px}
+.auth-logo{width:68px;height:68px;margin:0 auto 12px;border-radius:20px;background:linear-gradient(135deg,rgba(79,140,255,.22),rgba(43,139,224,.08));border:1px solid rgba(79,140,255,.35);display:grid;place-items:center;font-size:36px;box-shadow:0 10px 24px rgba(79,140,255,.18)}
+.auth-brand{font-size:14px;font-weight:800;letter-spacing:.4px;color:var(--bl);margin-bottom:4px}
+.auth-title{margin:0;font-size:23px;font-weight:800;line-height:1.3}
+.auth-sub{margin:6px 0 0;font-size:13px;color:var(--mu)}
+.auth-field{margin-bottom:13px}
+.auth-label{display:block;font-size:13px;font-weight:700;margin-bottom:6px;color:var(--tx)}
+.auth-inp-wrap{position:relative;display:flex;align-items:center}
+.auth-inp{width:100%;background:var(--bg);color:var(--tx);border:1.5px solid var(--dim);border-radius:16px;padding:13px 14px;font:inherit;font-size:15px;outline:none;transition:border-color .18s,box-shadow .18s}
+.auth-inp:focus{border-color:var(--bl);box-shadow:0 0 0 3px rgba(79,140,255,.18)}
+.auth-inp.ltr{direction:ltr;text-align:left}
+.auth-inp.has-eye{padding-right:46px}
+.auth-eye{position:absolute;right:10px;top:50%;transform:translateY(-50%);width:32px;height:32px;border-radius:10px;display:grid;place-items:center;font-size:17px;color:var(--mu);transition:background .15s}
+.auth-eye:hover{background:rgba(128,128,128,.16)}
+.auth-row{display:flex;justify-content:space-between;align-items:center;gap:10px;margin:4px 0 16px;font-size:13px}
+.auth-chk{display:inline-flex;align-items:center;gap:7px;cursor:pointer;color:var(--tx);font-weight:600;user-select:none}
+.auth-chk input{width:16px;height:16px;accent-color:var(--bl);cursor:pointer}
+.auth-link{color:var(--bl);font-weight:700;font-size:13px;text-decoration:none}
+.auth-link:hover{text-decoration:underline}
+.auth-alert{border-radius:14px;padding:11px 13px;font-size:13px;font-weight:700;margin-bottom:14px;line-height:1.5}
+.auth-alert.err{background:rgba(255,69,58,.14);border:1px solid rgba(255,69,58,.38);color:var(--er)}
+.auth-alert.ok{background:rgba(52,199,89,.14);border:1px solid rgba(52,199,89,.38);color:var(--ok)}
+.auth-btn{width:100%;border-radius:16px;padding:14px 16px;font-weight:800;font-size:15px;display:flex;align-items:center;justify-content:center;gap:10px;transition:transform .12s,opacity .15s,background .15s}
+.auth-btn:active:not(:disabled){transform:scale(.99)}
+.auth-btn:disabled{opacity:.6;cursor:not-allowed}
+.auth-btn-primary{background:linear-gradient(135deg,#4f8cff,#2b76e0);color:#fff;box-shadow:0 10px 24px rgba(79,140,255,.28)}
+.auth-btn-google{background:#fff;color:#1f1f1f;border:1px solid #dadce0;box-shadow:0 2px 8px rgba(0,0,0,.08)}
+.auth-btn-google:hover:not(:disabled){background:#f8f9fa}
+.auth-div{display:flex;align-items:center;gap:12px;margin:16px 0;color:var(--mu);font-size:12px;font-weight:800;letter-spacing:.8px}
+.auth-div::before,.auth-div::after{content:"";flex:1;height:1px;background:var(--dim)}
+.auth-foot{text-align:center;margin-top:18px;font-size:13px;color:var(--mu)}
+.auth-spin{width:17px;height:17px;border:2.5px solid currentColor;border-top-color:transparent;border-radius:50%;animation:authSpin .7s linear infinite;display:inline-block}
+@keyframes authSpin{to{transform:rotate(360deg)}}
+@media (max-width:440px){.auth-screen{padding:16px 12px;align-items:flex-start}.auth-card{padding:22px 18px 20px;border-radius:24px;margin:auto 0}}
 </style></head><body>
 <div id="app"></div>
 <script>
-// ===== قاعدة البيانات (Words DB) — [en, ar, تعريف, emoji, جملة EN, جملة AR] =====
-let DB={},TODAY='';
-const LV=['A1','A2','B1','B2','C1','C2'];
-let S={done:{},saved:[],streak:0,xp:0,name:''};const save=()=>{};
-let TOKEN='';try{TOKEN=localStorage.getItem('tk')||''}catch(e){}
-async function api(p,o={}){const r=await fetch(p,{method:o.m||'GET',headers:{'Content-Type':'application/json',...(TOKEN?{Authorization:'Bearer '+TOKEN}:{})},body:o.b?JSON.stringify(o.b):undefined});const j=await r.json().catch(()=>({}));if(!r.ok){if(r.status===401&&TOKEN)logout();throw new Error(j.error||'error')}return j}
-const $=s=>document.querySelector(s),A=$('#app');
-let lvl='A1',tab='learn',L=null,hidden=false,showEn=false;
-
-// ===== الصوت: ملفات صوت بشرية (فتاة) أولاً، ثم صوت الجهاز كبديل =====
-const AUDIO_PATH='/audio/'; // ضع هنا تسجيلات المعلّمة: audio/house.mp3 ...
-let voice=null;
-function pickVoice(){const v=speechSynthesis.getVoices().filter(x=>/^en/i.test(x.lang));
- voice=v.find(x=>/samantha|karen|zira|susan|victoria|ava|serena|female|google us/i.test(x.name))||v[0]||null}
-try{speechSynthesis.onvoiceschanged=pickVoice;pickVoice()}catch(e){}
-function say(txt,slow){
- const slug=txt.toLowerCase().replace(/[^a-z0-9]+/g,'_');
- const fb=()=>{try{speechSynthesis.cancel();const u=new SpeechSynthesisUtterance(txt);u.lang='en-US';u.rate=slow?.5:.85;u.pitch=1.15;if(voice)u.voice=voice;speechSynthesis.speak(u)}catch(e){}};
- try{const a=new Audio(AUDIO_PATH+slug+(slow?'_slow':'')+'.mp3');a.onerror=fb;a.play().catch(fb)}catch(e){fb()}
+// ===== الحالة العامة =====
+let DB = {}, TODAY = '', DAILY_BY_LV = {};
+const LV = ['A1','A2','B1','B2','C1','C2'];
+let S = {
+  done:{}, saved:[], savedDetails:[], streak:0, xp:0, name:'', level:'A1', dailyGoal:10, dueReviews:0,
+  voiceGender:'female', voiceSpeed:1.0, voiceAccent:'en-US'
+};
+let TOKEN = '';
+function getSavedToken() {
+  try { return localStorage.getItem('tk') || sessionStorage.getItem('tk') || ''; } catch(e) { return ''; }
 }
-function toast(m){const t=document.createElement('div');t.className='toast';t.textContent=m;document.body.appendChild(t);setTimeout(()=>t.remove(),1400)}
+function setSavedToken(tk, remember) {
+  TOKEN = tk || '';
+  try {
+    localStorage.removeItem('tk');
+    sessionStorage.removeItem('tk');
+    if (TOKEN) {
+      if (remember) localStorage.setItem('tk', TOKEN);
+      else sessionStorage.setItem('tk', TOKEN);
+    }
+  } catch(e) {}
+}
+TOKEN = getSavedToken();
+try {
+  const vp = JSON.parse(localStorage.getItem('voice_prefs') || 'null');
+  if (vp) Object.assign(S, vp);
+} catch(e) {}
+
+const $ = s => document.querySelector(s), A = $('#app');
+let lvl = 'A1', tab = 'learn', L = null, hidden = false, showEn = false, modalOpen = false;
+let shadowState = { lv:'A1', lessonIdx:0, wordIdx:0, customGender:null, autoAdvance:false, recUrl:null, recBusy:false, recorder:null, chunks:[] };
+let practiceState = { mode:'listen', q:null, answered:false, selected:-1, dictInput:'', dictChecked:false, reviews:[], revIdx:0, revFlip:false };
+let chatState = { dialogues:{}, idx:0, selectedChoice:-1 };
+
+function esc(str) {
+  return String(str ?? '').replace(/[&<>"']/g, m => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[m]));
+}
+
+async function api(p, o = {}) {
+  const r = await fetch(p, {
+    method: o.m || 'GET',
+    headers: { 'Content-Type':'application/json', ...(TOKEN ? { Authorization:'Bearer ' + TOKEN } : {}) },
+    body: o.b ? JSON.stringify(o.b) : undefined
+  });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) {
+    if (r.status === 401 && TOKEN) logout();
+    throw new Error(j.error || 'error');
+  }
+  return j;
+}
+
+function toast(m) {
+  document.querySelectorAll('.toast').forEach(x => x.remove());
+  const t = document.createElement('div');
+  t.className = 'toast';
+  t.textContent = m;
+  document.body.appendChild(t);
+  setTimeout(() => t.remove(), 1600);
+}
+
+// ===== الصوت: Neural TTS عبر الخادم + التخزين المؤقت + بديل المتصفح =====
+const AUDIO_MEM = new Map();
+let activeAudio = null;
+let audioReqId = 0;
+let activeDialogueStop = false;
+
+function stopAudio() {
+  audioReqId++;
+  activeDialogueStop = true;
+  if (activeAudio) {
+    try { activeAudio.pause(); activeAudio.src = ''; } catch(e) {}
+    activeAudio = null;
+  }
+  try { speechSynthesis.cancel(); } catch(e) {}
+}
+
+function togglePauseAudio() {
+  if (activeAudio) {
+    if (activeAudio.paused) activeAudio.play().catch(() => {});
+    else activeAudio.pause();
+    return;
+  }
+  try {
+    if (speechSynthesis.speaking) {
+      if (speechSynthesis.paused) speechSynthesis.resume();
+      else speechSynthesis.pause();
+    }
+  } catch(e) {}
+}
+
+function fallbackSpeech(txt, opts) {
+  return new Promise((resolve, reject) => {
+    try {
+      const voices = speechSynthesis.getVoices().filter(x => /^en/i.test(x.lang));
+      const male = opts.voice === 'male';
+      const v = male
+        ? voices.find(x => /andrew|brian|guy|daniel|david|mark|male/i.test(x.name))
+        : voices.find(x => /ava|jenny|samantha|karen|zira|susan|victoria|serena|female|google us/i.test(x.name));
+      const u = new SpeechSynthesisUtterance(txt);
+      u.lang = opts.accent || 'en-US';
+      u.rate = opts.rate || 0.9;
+      u.pitch = male ? 0.95 : 1.05;
+      if (v || voices[0]) u.voice = v || voices[0];
+      u.onend = resolve;
+      u.onerror = reject;
+      speechSynthesis.speak(u);
+    } catch(e) { reject(e); }
+  });
+}
+
+async function fetchTtsUrl(txt, opts) {
+  const key = `${opts.accent}|${opts.voice}|${opts.rate.toFixed(2)}|${txt.toLowerCase()}`;
+  if (AUDIO_MEM.has(key)) return AUDIO_MEM.get(key);
+  const qs = new URLSearchParams({ text:txt, voice:opts.voice, accent:opts.accent, rate:String(opts.rate) });
+  const url = '/api/tts?' + qs.toString();
+
+  if ('caches' in window) {
+    try {
+      const cache = await caches.open('learn-english-tts-v1');
+      const hit = await cache.match(url);
+      if (hit) {
+        const b = await hit.blob();
+        if (b.size > 200) {
+          const obj = URL.createObjectURL(b);
+          AUDIO_MEM.set(key, obj);
+          return obj;
+        }
+      }
+      const res = await fetch(url, { headers: TOKEN ? { Authorization:'Bearer ' + TOKEN } : {} });
+      if (!res.ok) throw new Error('TTS');
+      const cl = res.clone();
+      const b = await res.blob();
+      if (b.size < 100) throw new Error('Empty');
+      cache.put(url, cl).catch(() => {});
+      const obj = URL.createObjectURL(b);
+      AUDIO_MEM.set(key, obj);
+      return obj;
+    } catch(e) {}
+  }
+
+  const res = await fetch(url, { headers: TOKEN ? { Authorization:'Bearer ' + TOKEN } : {} });
+  if (!res.ok) throw new Error('TTS');
+  const b = await res.blob();
+  if (b.size < 100) throw new Error('Empty');
+  const obj = URL.createObjectURL(b);
+  AUDIO_MEM.set(key, obj);
+  return obj;
+}
+
+async function say(txt, slowOrOpts) {
+  const clean = String(txt || '').trim();
+  if (!clean) return;
+  const opts = typeof slowOrOpts === 'object' && slowOrOpts !== null
+    ? {
+        voice: slowOrOpts.voice || S.voiceGender || 'female',
+        accent: slowOrOpts.accent || S.voiceAccent || 'en-US',
+        rate: Number(slowOrOpts.rate) || (slowOrOpts.slow ? 0.65 : Number(S.voiceSpeed) || 1.0)
+      }
+    : {
+        voice: S.voiceGender || 'female',
+        accent: S.voiceAccent || 'en-US',
+        rate: slowOrOpts ? 0.65 : (Number(S.voiceSpeed) || 1.0)
+      };
+
+  stopAudio();
+  const id = ++audioReqId;
+  try {
+    const obj = await fetchTtsUrl(clean, opts);
+    if (audioReqId !== id) return;
+    await new Promise((resolve, reject) => {
+      const a = new Audio(obj);
+      activeAudio = a;
+      a.onended = () => { if (activeAudio === a) activeAudio = null; resolve(); };
+      a.onerror = () => { if (activeAudio === a) activeAudio = null; reject(); };
+      a.play().catch(reject);
+    });
+  } catch(e) {
+    if (audioReqId !== id) return;
+    try { await fallbackSpeech(clean, opts); }
+    catch(_) { toast('تعذر تشغيل الصوت الآن'); }
+  }
+}
+
+document.addEventListener('click', e => {
+  const b = e.target.closest('[data-speak]');
+  if (!b) return;
+  e.stopPropagation();
+  say(b.getAttribute('data-speak'), {
+    voice: b.getAttribute('data-voice') || undefined,
+    rate: b.getAttribute('data-rate') ? Number(b.getAttribute('data-rate')) : (b.getAttribute('data-slow') === '1' ? 0.65 : undefined)
+  });
+});
+
+// ===== إعدادات الصوت =====
+async function saveVoicePrefs(patch) {
+  Object.assign(S, patch);
+  try { localStorage.setItem('voice_prefs', JSON.stringify({ voiceGender:S.voiceGender, voiceSpeed:S.voiceSpeed, voiceAccent:S.voiceAccent })); } catch(e) {}
+  try { await api('/api/me', { m:'PATCH', b:patch }); } catch(e) {}
+  renderModal();
+}
+function openVoiceModal() { modalOpen = true; renderModal(); }
+function closeVoiceModal() { modalOpen = false; const m = $('#voicemodal'); if (m) m.remove(); }
+function renderModal() {
+  const ex = $('#voicemodal'); if (ex) ex.remove();
+  if (!modalOpen) return;
+  const sample = 'Hello! Welcome to your English lesson. Let us practice clear pronunciation.';
+  const d = document.createElement('div');
+  d.id = 'voicemodal';
+  d.className = 'modalbg';
+  d.onclick = e => { if (e.target === d) closeVoiceModal(); };
+  d.innerHTML = `<div class="modal" dir="rtl">
+    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px">
+      <b style="font-size:18px">🎙️ إعدادات الصوت</b>
+      <button class="ib" onclick="closeVoiceModal()">✕</button>
+    </div>
+    <div class="vc ${S.voiceGender==='female'?'on':''}" onclick="saveVoicePrefs({voiceGender:'female'})">
+      <div><b>👩 Female Voice</b><div style="font-size:12px;color:var(--mu)">صوت نسائي طبيعي وواضح</div></div>
+      <button class="pill" onclick="event.stopPropagation()" data-speak="${esc(sample)}" data-voice="female">🔊 عينة</button>
+    </div>
+    <div class="vc ${S.voiceGender==='male'?'on':''}" onclick="saveVoicePrefs({voiceGender:'male'})">
+      <div><b>👨 Male Voice</b><div style="font-size:12px;color:var(--mu)">صوت رجالي طبيعي وواضح</div></div>
+      <button class="pill" onclick="event.stopPropagation()" data-speak="${esc(sample)}" data-voice="male">🔊 عينة</button>
+    </div>
+    <div style="display:flex;gap:8px;margin:10px 0">
+      <button class="pill" style="flex:1;justify-content:center;${S.voiceAccent==='en-US'?'background:var(--bl);color:#fff':''}" onclick="saveVoicePrefs({voiceAccent:'en-US'})">🇺🇸 American</button>
+      <button class="pill" style="flex:1;justify-content:center;${S.voiceAccent==='en-GB'?'background:var(--bl);color:#fff':''}" onclick="saveVoicePrefs({voiceAccent:'en-GB'})">🇬🇧 British</button>
+    </div>
+    <div style="display:flex;gap:6px;margin:10px 0">
+      ${[0.65,0.85,1.0,1.2].map(sp => `<button class="pill" style="flex:1;justify-content:center;${Number(S.voiceSpeed)===sp?'background:var(--bl);color:#fff':''}" onclick="saveVoicePrefs({voiceSpeed:${sp}})">${sp}x</button>`).join('')}
+    </div>
+    <div style="display:flex;gap:8px;margin-top:10px">
+      <button class="pill" style="flex:1;justify-content:center" data-speak="${esc(sample)}">🔊 تجربة</button>
+      <button class="pill" onclick="togglePauseAudio()">⏯️</button>
+      <button class="pill" onclick="stopAudio()">⏹️</button>
+    </div>
+  </div>`;
+  document.body.appendChild(d);
+}
 
 // ===== الشاشة الرئيسية =====
-function total(){return Object.values(DB).reduce((a,t)=>a+t.w.length,0)}
-function learned(){return Object.keys(S.done).reduce((a,k)=>a+(DB[k]?DB[k].w.length:0),0)}
-function home(){
- L=null;
- const pct=Math.round(learned()/total()*100);
- let h=`<div class="top"><div class="pill" onclick="profileView()">👤 Profile ›</div><div class="pill" style="flex:1" onclick="savedView()">🔖 Saved Words</div><div class="pill" style="color:#ffc400">🔥 ${S.streak}</div></div>
- <div class="lv">${LV.map(l=>`<button class="${l===lvl?'on':''}" onclick="lvl='${l}';home()">${l}</button>`).join('')}</div>`;
- if(tab!=='learn'){h+=`<div class="soon">${{shadow:'🗣️ Shadowing — قريباً',practice:'🎙️ Practice — قريباً',feed:'📰 Feed — قريباً',chat:'💬 Chat — قريباً'}[tab]}</div>`}
- else if(lvl!=='A1'){h+=`<div class="soon">محتوى ${lvl} قريباً 🚧</div>`}
- else{
-  h+=`<div class="lcard"><div><b>A1</b><br><span class="cnt">📚 ${learned()}/${total()}</span></div><div class="ring" style="background:conic-gradient(#2b8be0 ${pct}%,#fff 0)"><span>${pct}%</span></div></div><div id="path"><div class="pill" style="margin:0 14px 18px;justify-content:center;background:#2b8be0;color:#fff" onclick="start(TODAY)">⭐ درس اليوم: ${DB[TODAY]?DB[TODAY].t:''}</div>`;
-  const off=[0,60,100];
-  Object.keys(DB).forEach((k,i)=>{const d=DB[k],st=S.done[k]||0;
-   h+=`<div class="node" style="margin-left:calc(50% - 65px + ${[0,50,90][i%3]-0}px - 40px)" onclick="start('${k}')"><div class="stars">${[1,2,3].map(n=>`<span class="${n<=st?'g':''}">★</span>`).join('')}</div><div class="c">${d.e}</div>${d.t}</div>`});
-  h+='</div>'}
- h+=`<div class="nav">${[['learn','✏️','Learn'],['shadow','🗣️','Shadowing'],['practice','🎙️','Practice'],['feed','📰','Feed'],['chat','💬','Chat']].map(n=>`<button class="${tab===n[0]?'on':''}" onclick="tab='${n[0]}';home()"><i>${n[1]}</i>${n[2]}</button>`).join('')}</div>`;
- A.innerHTML=h}
-function savedView(){A.innerHTML=`<div class="hd"><button class="ib" onclick="home()">‹</button><b style="font-size:20px">Saved Words</b></div><div class="sv">${S.saved.length?S.saved.map(w=>`<div><span>${w[0]}</span><span style="color:var(--bl)">${w[1]}</span></div>`).join(''):'<p style="text-align:center;color:var(--mu)">لا توجد كلمات محفوظة</p>'}</div>`}
+function topicsForLevel(lv) {
+  return Object.entries(DB).filter(([, t]) => t.level === lv).map(([k, t]) => ({ k, ...t }));
+}
+function totalWords(lv) {
+  return topicsForLevel(lv).reduce((a, t) => a + t.w.length, 0);
+}
+function learnedWords(lv) {
+  return topicsForLevel(lv).reduce((a, t) => a + (S.done[t.k] ? t.w.length : 0), 0);
+}
+function doneLessons(lv) {
+  return topicsForLevel(lv).filter(t => S.done[t.k]).length;
+}
 
-// ===== الدرس: بطاقات ← كتابة الكلمات ← كتابة الجمل =====
-function start(k){
- const w=DB[k].w,steps=[];
- w.forEach((x,i)=>steps.push({k:'card',x,n:i+1}));
- w.forEach(x=>steps.push({k:'type',x,t:x[0]}));
- w.slice(0,3).forEach(x=>steps.push({k:'type',x,t:x[4],sent:1}));
- L={id:k,steps,i:0};hidden=false;showEn=false;render()}
-function isSaved(x){return S.saved.some(s=>s[0]===x[0])}
-function toggleSave(){const x=L.steps[L.i].x;const on=!isSaved(x);if(on)S.saved.push([x[0],x[1]]);else S.saved=S.saved.filter(s=>s[0]!==x[0]);api('/api/saved',{m:'POST',b:{en:x[0],on}}).catch(()=>{});render()}
-function go(d){L.i=Math.max(0,L.i+d);if(L.i>=L.steps.length)return finish();showEn=false;render()}
-function header(){return `<div class="hd"><button class="ib" onclick="home()">‹</button><div class="bar"><div style="width:${L.i/L.steps.length*100}%"></div></div><span style="font-weight:700">📚 ${S.saved.length}</span><button class="ib" onclick="toast('⚙️ Settings')">⚙️</button></div>`}
-function render(){
- const s=L.steps[L.i],x=s.x;
- if(s.k==='card'){
-  A.innerHTML=header()+`<div class="stage"><div class="side r"><button onclick="say('${x[0]}')" style="color:var(--bl)">🔊</button><button onclick="toggleSave()">${isSaved(x)?'🔖':'🏷️'}</button></div>
-  <div class="em">${x[3]}</div><div class="en">${x[0]}</div><div class="ar">${x[1]}</div>
-  <div class="df"><span class="entg" onclick="showEn=!showEn;render()">EN</span><span dir="${showEn?'ltr':'rtl'}">${showEn?x[4]:x[2]}</span></div>
-  <div class="cnt2">${s.n} / ${DB[L.id].w.length}</div></div>
-  <div class="foot">${L.i?'<button class="bk" onclick="go(-1)">‹</button>':''}<button class="nx" onclick="go(1)">Next</button></div>`;
-  setTimeout(()=>say(x[0]),250);
- }else typing(s)}
-function typing(s){
- const x=s.x,t=s.t;let pos=0,fin=false;
- const words=t.split(' ');
- const build=()=>{let i=0;return words.map(w=>`<span class="w">${[...w].map(c=>{const k=i++;return `<span class="l ${k<pos?'t':''} ${k===pos?'cur':''}">${c}</span>`}).join('')}</span>`).join(' ')};
- A.innerHTML=header()+`<div class="stage">
-  <div class="side l"><button onclick="say(T,0)" style="color:var(--bl)">🔊</button><button onclick="say(T,1)" style="color:var(--bl)">🐢</button></div>
-  <div class="side r"><button id="eye">${hidden?'🙈':'👁️'}</button>${s.sent?'':'<button id="bm">'+(isSaved(x)?'🔖':'🏷️')+'</button>'}</div>
-  ${s.sent?'':`<div class="em" style="font-size:110px;margin-top:20px">${x[3]}</div>`}
-  <div class="wd ${s.sent?'s':''} ${hidden?'hide':''}" id="wd" style="${s.sent?'margin-top:130px':''}">${build()}</div>
-  <div class="ar" style="${s.sent?'font-size:26px;color:var(--mu);font-weight:500':''}">${s.sent?x[5]:x[1]}</div>
-  ${s.sent?'':`<div class="df"><span class="entg">EN</span><span>${x[2]}</span></div>`}
-  <input class="ghost" id="inp" autocapitalize="off" autocomplete="off" autocorrect="off" spellcheck="false"></div>
+function home() {
+  L = null;
+  const items = topicsForLevel(lvl);
+  const doneCnt = doneLessons(lvl);
+  const totCnt = items.length || 1;
+  const pct = Math.round((doneCnt / totCnt) * 100);
+
+  let h = `<div class="top"><div class="pill" onclick="profileView()">👤 Profile ›</div><div class="pill" style="flex:1" onclick="savedView()">🔖 Saved Words</div><div class="pill" style="color:#ffc400">🔥 ${S.streak}</div></div>
+  <div class="lv">${LV.map(l => `<button class="${l===lvl?'on':''}" onclick="lvl='${l}';shadowState.lv='${l}';shadowState.lessonIdx=0;shadowState.wordIdx=0;practiceState.q=null;home()">${l}</button>`).join('')}</div>`;
+
+  if (tab === 'learn') {
+    h += `<div class="lcard"><div><b>${lvl}</b><br><span class="cnt">📚 ${doneCnt}/${items.length} · ${learnedWords(lvl)}/${totalWords(lvl)}</span></div><div class="ring" style="background:conic-gradient(#2b8be0 ${pct}%,#fff 0)"><span>${pct}%</span></div></div><div id="path">`;
+    items.forEach((d, i) => {
+      const st = S.done[d.k] || 0;
+      h += `<div class="node" style="margin-left:calc(50% - 65px + ${[0,50,90][i%3]}px - 40px)" onclick="start('${d.k}')"><div class="stars">${[1,2,3].map(n => `<span class="${n<=st?'g':''}">★</span>`).join('')}</div><div class="c">${esc(d.e)}</div>${esc(d.t)}</div>`;
+    });
+    h += '</div>';
+  } else if (tab === 'shadow') {
+    h += buildShadowHtml(items);
+  } else if (tab === 'practice') {
+    h += buildPracticeHtml(items);
+  } else if (tab === 'feed') {
+    h += buildFeedHtml(items);
+  } else if (tab === 'chat') {
+    h += buildChatHtml();
+  }
+
+  h += `<div class="nav">${[['learn','✏️','Learn'],['shadow','🗣️','Shadowing'],['practice','🎙️','Practice'],['feed','📰','Feed'],['chat','💬','Chat']].map(n => `<button class="${tab===n[0]?'on':''}" onclick="tab='${n[0]}';stopAudio();home()"><i>${n[1]}</i>${n[2]}</button>`).join('')}</div>`;
+  A.innerHTML = h;
+  renderModal();
+}
+
+function savedView() {
+  stopAudio();
+  const list = (S.savedDetails && S.savedDetails.length === S.saved.length)
+    ? S.savedDetails
+    : S.saved.map(pair => {
+        for (const t of Object.values(DB)) {
+          const found = t.w.find(w => w[0].toLowerCase() === pair[0].toLowerCase());
+          if (found) return { en:found[0], ar:found[1], sent_en:found[4], sent_ar:found[5] };
+        }
+        return { en:pair[0], ar:pair[1], sent_en:'', sent_ar:'' };
+      });
+  A.innerHTML = `<div class="hd"><button class="ib" onclick="home()">‹</button><b style="font-size:20px;flex:1">Saved Words</b><button class="ib" onclick="openVoiceModal()">⚙️</button></div>
+    <div class="sv">${list.length ? list.map(w => `<div class="row">
+      <div style="display:flex;align-items:center;gap:10px">
+        <button data-speak="${esc(w.en)}" style="color:var(--bl);font-size:20px">🔊</button>
+        <div><div>${esc(w.en)}</div>${w.sent_en ? `<div style="font-size:12px;color:var(--mu);font-weight:400">${esc(w.sent_en)}</div>` : ''}</div>
+      </div>
+      <div style="display:flex;align-items:center;gap:8px">
+        ${w.sent_en ? `<button data-speak="${esc(w.sent_en)}" style="font-size:16px">🎧</button>` : ''}
+        <span style="color:var(--bl)">${esc(w.ar)}</span>
+      </div>
+    </div>`).join('') : '<p style="text-align:center;color:var(--mu)">لا توجد كلمات محفوظة</p>'}</div>`;
+  renderModal();
+}
+
+// ===== الدرس: بطاقات ← استماع ← كتابة الكلمات ← كتابة الجمل ← اختبار قصير =====
+function shuffle(a) {
+  const b = [...a];
+  for (let i = b.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [b[i], b[j]] = [b[j], b[i]];
+  }
+  return b;
+}
+function quizOpts(x) {
+  const pool = [];
+  for (const t of Object.values(DB)) for (const w of t.w) if (w[0].toLowerCase() !== x[0].toLowerCase()) pool.push(w);
+  const picks = [], used = new Set([x[1]]);
+  for (let i = 0; i < 60 && picks.length < 3 && pool.length; i++) {
+    const c = pool[Math.floor(Math.random() * pool.length)];
+    if (!used.has(c[1])) { used.add(c[1]); picks.push(c); }
+  }
+  return shuffle([{ ar:x[1], ok:true }, ...picks.map(p => ({ ar:p[1], ok:false }))]);
+}
+
+function start(k) {
+  stopAudio();
+  const w = DB[k].w, steps = [];
+  w.forEach((x, i) => steps.push({ k:'card', x, n:i+1 }));
+  w.slice(0, 2).forEach(x => steps.push({ k:'listen', x, opts:quizOpts(x), ans:-1 }));
+  w.forEach(x => steps.push({ k:'type', x, t:x[0] }));
+  w.slice(0, 2).forEach(x => { if (x[4]) steps.push({ k:'type', x, t:x[4], sent:1 }); });
+  w.slice(0, 3).forEach((x, i) => steps.push({ k:'quiz', x, qn:i+1, qt:Math.min(3, w.length), opts:quizOpts(x), ans:-1 }));
+  L = { id:k, steps, i:0, right:0, qt:Math.min(3, w.length), revs:[] };
+  hidden = false; showEn = false;
+  render();
+}
+
+function isSaved(x) { return S.saved.some(s => s[0].toLowerCase() === x[0].toLowerCase()); }
+function toggleSave() {
+  const x = L.steps[L.i].x;
+  const on = !isSaved(x);
+  if (on) {
+    S.saved.push([x[0], x[1]]);
+    if (S.savedDetails) S.savedDetails.unshift({ en:x[0], ar:x[1], sent_en:x[4], sent_ar:x[5] });
+  } else {
+    S.saved = S.saved.filter(s => s[0].toLowerCase() !== x[0].toLowerCase());
+    if (S.savedDetails) S.savedDetails = S.savedDetails.filter(s => s.en.toLowerCase() !== x[0].toLowerCase());
+  }
+  api('/api/saved', { m:'POST', b:{ en:x[0], on } }).catch(() => {});
+  render();
+}
+function go(d) { stopAudio(); L.i = Math.max(0, L.i + d); if (L.i >= L.steps.length) return finish(); showEn = false; render(); }
+function header() {
+  return `<div class="hd"><button class="ib" onclick="stopAudio();home()">‹</button><div class="bar"><div style="width:${L.i/L.steps.length*100}%"></div></div><span style="font-weight:700">📚 ${S.saved.length}</span><button class="ib" onclick="openVoiceModal()">⚙️</button></div>`;
+}
+
+function render() {
+  const s = L.steps[L.i], x = s.x;
+  if (s.k === 'card') {
+    A.innerHTML = header() + `<div class="stage">
+      <div class="side r">
+        <button data-speak="${esc(showEn && x[4] ? x[4] : x[0])}" style="color:var(--bl)">🔊</button>
+        <button data-speak="${esc(showEn && x[4] ? x[4] : x[0])}" data-slow="1" style="color:var(--bl)">🐢</button>
+        <button onclick="toggleSave()">${isSaved(x)?'🔖':'🏷️'}</button>
+      </div>
+      <div class="em">${esc(x[3])}</div>
+      <div class="en">${esc(x[0])}</div>
+      <div class="ar">${esc(x[1])}</div>
+      <div class="df"><span class="entg" onclick="showEn=!showEn;render()">EN</span><span dir="${showEn?'ltr':'rtl'}">${esc(showEn ? x[4] : x[2])}</span>${showEn && x[4] ? `<button data-speak="${esc(x[4])}" style="color:var(--bl);font-size:20px">🔊</button>` : ''}</div>
+      <div class="cnt2">${s.n} / ${DB[L.id].w.length}</div>
+    </div>
+    <div class="foot">${L.i?'<button class="bk" onclick="go(-1)">‹</button>':''}<button class="nx" onclick="go(1)">Next</button></div>`;
+    renderModal();
+  } else if (s.k === 'listen' || s.k === 'quiz') {
+    const lis = s.k === 'listen';
+    A.innerHTML = header() + `<div class="stage" style="padding:10px 16px">
+      <div class="side l">
+        <button data-speak="${esc(x[0])}" style="color:var(--bl)">🔊</button>
+        <button data-speak="${esc(x[0])}" data-slow="1" style="color:var(--bl)">🐢</button>
+      </div>
+      <div class="em" style="font-size:84px;margin-top:14px">${esc(x[3])}</div>
+      ${lis ? `<div class="df" style="margin-bottom:14px">اضغط 🔊 للاستماع ثم اختر المعنى</div>` : `<div class="en" style="font-size:32px;margin:8px 0 14px">${esc(x[0])}</div>`}
+      <div style="display:flex;flex-direction:column;gap:10px;margin-top:6px">
+        ${s.opts.map((o, idx) => `<button class="opt ${s.ans>=0?(o.ok?'good':idx===s.ans?'bad':''):''}" ${s.ans>=0?'disabled':''} onclick="ansStep(${idx})">${esc(o.ar)}</button>`).join('')}
+      </div>
+      <div class="cnt2">${lis ? 'استماع' : `اختبار ${s.qn} / ${s.qt}`}</div>
+    </div>
+    <div class="foot">${L.i?'<button class="bk" onclick="go(-1)">‹</button>':''}<button class="nx" ${s.ans>=0?'':'disabled'} onclick="go(1)">Next</button></div>`;
+    renderModal();
+  } else typing(s);
+}
+
+function ansStep(idx) {
+  const s = L.steps[L.i];
+  if (s.ans >= 0) return;
+  s.ans = idx;
+  const ok = !!s.opts[idx]?.ok;
+  if (s.k === 'quiz' && ok) L.right++;
+  if (s.x[7]) L.revs.push({ id:s.x[7], correct:ok });
+  render();
+}
+
+function normStr(v) { return String(v || '').replace(/[’‘]/g, "'").replace(/[-–]/g, ' '); }
+function typing(s) {
+  const x = s.x, t = s.t.trim(), tn = normStr(t).toLowerCase();
+  let pos = 0, fin = false;
+  const words = t.split(' ');
+  const build = () => {
+    let i = 0;
+    return words.map(w => `<span class="w">${[...w].map(c => { const k = i++; return `<span class="l ${k<pos?'t':''} ${k===pos?'cur':''}">${esc(c)}</span>`; }).join('')}</span>`).join(' ');
+  };
+  A.innerHTML = header() + `<div class="stage">
+    <div class="side l"><button data-speak="${esc(t)}" style="color:var(--bl)">🔊</button><button data-speak="${esc(t)}" data-slow="1" style="color:var(--bl)">🐢</button></div>
+    <div class="side r"><button id="eye">${hidden?'🙈':'👁️'}</button>${s.sent?'':'<button id="bm">'+(isSaved(x)?'🔖':'🏷️')+'</button>'}</div>
+    ${s.sent?'':`<div class="em" style="font-size:110px;margin-top:20px">${esc(x[3])}</div>`}
+    <div class="wd ${s.sent?'s':''} ${hidden?'hide':''}" id="wd" style="${s.sent?'margin-top:130px':''}">${build()}</div>
+    <div class="ar" style="${s.sent?'font-size:26px;color:var(--mu);font-weight:500':''}">${esc(s.sent?x[5]:x[1])}</div>
+    ${s.sent?'':`<div class="df"><span class="entg">EN</span><span>${esc(x[2])}</span></div>`}
+    <input class="ghost" id="inp" autocapitalize="off" autocomplete="off" autocorrect="off" spellcheck="false">
+  </div>
   <div class="foot">${L.i?'<button class="bk" onclick="go(-1)">‹</button>':''}<button class="nx" id="nx" disabled onclick="go(1)">Next</button></div>`;
- window.T=t;
- const inp=$('#inp'),wd=$('#wd');inp.focus();
- A.querySelector('.stage').onclick=e=>{if(!e.target.closest('button'))inp.focus()};
- $('#eye').onclick=e=>{e.stopPropagation();hidden=!hidden;wd.classList.toggle('hide',hidden);$('#eye').textContent=hidden?'🙈':'👁️';inp.focus()};
- if($('#bm'))$('#bm').onclick=e=>{e.stopPropagation();toggleSave()};
- inp.oninput=()=>{
-  if(fin)return;const v=inp.value;
-  if(t.toLowerCase().startsWith(v.toLowerCase())){pos=v.length;wd.innerHTML=build();
-   if(pos===t.length){fin=true;wd.classList.add('ok');$('#nx').disabled=false;say(t);setTimeout(()=>{if(L&&L.steps[L.i]===s)go(1)},1100)}}
-  else{inp.value=t.slice(0,pos);wd.classList.remove('shake');void wd.offsetWidth;wd.classList.add('shake')}};
- setTimeout(()=>say(t),300)}
-function finish(){
- S.done[L.id]=3;api('/api/lessons/'+L.id+'/complete',{m:'POST',b:{}}).then(r=>{S.streak=r.streak;S.xp=r.xp}).catch(()=>{});
- A.innerHTML=`<div class="done"><div style="font-size:90px">🎉</div><h2>أحسنت!</h2><div class="stars"><span class="g">★★★</span></div><p style="color:var(--mu)">أنهيت درس ${DB[L.id].t}<br>+${DB[L.id].w.length*2} XP</p></div><div class="foot"><button class="nx" onclick="home()">Continue</button></div>`}
-function logout(){TOKEN='';try{localStorage.removeItem('tk')}catch(e){}authView()}
-function profileView(){A.innerHTML=`<div class="hd"><button class="ib" onclick="home()">‹</button><b style="font-size:20px">Profile</b></div><div class="done"><div style="font-size:70px">👤</div><h2>${S.name||''}</h2><p>⭐ ${S.xp} XP &nbsp; 🔥 ${S.streak}</p><button class="pill" onclick="lb()">🏆 المتصدرون</button><button class="pill" onclick="logout()">تسجيل الخروج</button></div>`}
-async function lb(){try{const r=await api('/api/leaderboard');A.innerHTML=`<div class="hd"><button class="ib" onclick="profileView()">‹</button><b style="font-size:20px">🏆 هذا الأسبوع</b></div><div class="sv">${r.map((u,i)=>`<div><span>${i+1}. ${u.name}</span><span>${u.xp} XP</span></div>`).join('')||'<p style="text-align:center">لا يوجد بيانات</p>'}</div>`}catch(e){}}
-function authView(reg,err){A.innerHTML=`<div class="done" style="padding:24px"><div style="font-size:70px">📚</div><h2>Learn English</h2>${reg?'<input id="nm" class="pill" placeholder="الاسم" style="border:0;color:inherit;width:100%">':''}<input id="em" type="email" class="pill" placeholder="Email" style="border:0;color:inherit;width:100%"><input id="pw" type="password" class="pill" placeholder="Password" style="border:0;color:inherit;width:100%"><div style="color:var(--er)">${err||''}</div><button class="nx pill" style="background:var(--bl);color:#fff;width:100%;justify-content:center" onclick="doAuth(${!!reg})">${reg?'إنشاء حساب':'دخول'}</button><button style="color:var(--bl)" onclick="authView(${!reg})">${reg?'لدي حساب':'حساب جديد'}</button></div>`}
-async function doAuth(reg){try{const r=await api(reg?'/api/register':'/api/login',{m:'POST',b:{name:reg?$('#nm').value:undefined,email:$('#em').value,password:$('#pw').value}});TOKEN=r.token;try{localStorage.setItem('tk',TOKEN)}catch(e){}boot()}catch(e){authView(reg,e.message)}}
-async function boot(){if(!TOKEN)return authView();try{const[c,m]=await Promise.all([api('/api/course'),api('/api/me')]);DB=c.topics;TODAY=c.today;Object.assign(S,m);home()}catch(e){authView()}}
+  renderModal();
+  const inp = $('#inp'), wd = $('#wd');
+  inp.focus();
+  A.querySelector('.stage').onclick = e => { if (!e.target.closest('button')) inp.focus(); };
+  $('#eye').onclick = e => { e.stopPropagation(); hidden = !hidden; wd.classList.toggle('hide', hidden); $('#eye').textContent = hidden ? '🙈' : '👁️'; inp.focus(); };
+  if ($('#bm')) $('#bm').onclick = e => { e.stopPropagation(); toggleSave(); };
+  inp.oninput = () => {
+    if (fin) return;
+    const vn = normStr(inp.value).toLowerCase();
+    if (tn.startsWith(vn)) {
+      pos = inp.value.length;
+      wd.innerHTML = build();
+      if (pos === t.length) {
+        fin = true;
+        wd.classList.add('ok');
+        $('#nx').disabled = false;
+        setTimeout(() => { if (L && L.steps[L.i] === s) go(1); }, 900);
+      }
+    } else {
+      inp.value = t.slice(0, pos);
+      wd.classList.remove('shake');
+      void wd.offsetWidth;
+      wd.classList.add('shake');
+    }
+  };
+}
+
+function finish() {
+  stopAudio();
+  const score = L.qt ? Math.round((L.right / L.qt) * 100) : 100;
+  S.done[L.id] = 3;
+  api('/api/lessons/' + L.id + '/complete', { m:'POST', b:{ score } }).then(r => { S.streak = r.streak; S.xp = r.xp; }).catch(() => {});
+  for (const r of L.revs) api('/api/reviews/' + r.id, { m:'POST', b:{ correct:r.correct } }).catch(() => {});
+  A.innerHTML = `<div class="done"><div style="font-size:90px">🎉</div><h2>أحسنت!</h2><div class="stars"><span class="g">★★★</span></div><p style="color:var(--mu)">أنهيت درس ${esc(DB[L.id].t)}<br>+${DB[L.id].w.length*2} XP</p></div><div class="foot"><button class="nx" onclick="home()">Continue</button></div>`;
+}
+
+// ===== التبويبات: Shadowing / Practice / Feed / Chat بنفس التصميم البسيط =====
+function buildShadowHtml(items) {
+  if (!items.length) return '<div class="soon">لا توجد دروس</div>';
+  if (shadowState.lessonIdx >= items.length) shadowState.lessonIdx = 0;
+  const lesson = items[shadowState.lessonIdx];
+  if (shadowState.wordIdx >= lesson.w.length) shadowState.wordIdx = 0;
+  const w = lesson.w[shadowState.wordIdx];
+  const sent = w[4] || w[0], sentAr = w[5] || w[1];
+  const v = shadowState.customGender || S.voiceGender || 'female';
+  const toks = sent.split(/\s+/).filter(Boolean);
+  return `<div class="sv">
+    <div class="row">
+      <select style="background:none;border:0;color:inherit;font:inherit;flex:1" onchange="shadowState.lessonIdx=Number(this.value);shadowState.wordIdx=0;shadowState.recUrl=null;home()">
+        ${items.map((it, i) => `<option style="background:var(--bg);color:var(--tx)" value="${i}" ${i===shadowState.lessonIdx?'selected':''}>${i+1}. ${esc(it.t)}</option>`).join('')}
+      </select>
+      <button class="pill" style="padding:6px 10px" onclick="shadowState.customGender='${v==='female'?'male':'female'}';home()">${v==='female'?'👩':'👨'}</button>
+    </div>
+    <div style="background:var(--card);border-radius:22px;padding:18px;text-align:center;margin-bottom:10px">
+      <div style="font-size:24px;font-weight:800;direction:ltr;margin-bottom:8px">${esc(sent)}</div>
+      <div style="color:var(--bl);font-weight:700;margin-bottom:12px">${esc(sentAr)}</div>
+      <div style="display:flex;justify-content:center;gap:10px;margin-bottom:12px">
+        <button class="pill" style="background:var(--bl);color:#fff" onclick="playShadow()">🔊 استماع</button>
+        <button class="pill" data-speak="${esc(sent)}" data-voice="${v}" data-slow="1">🐢 بطيء</button>
+        <button class="pill" onclick="togglePauseAudio()">⏯️</button>
+      </div>
+      <div style="display:flex;flex-wrap:wrap;gap:6px;justify-content:center;direction:ltr">
+        ${toks.map(tk => `<button class="wchip" data-speak="${esc(tk.replace(/[.,!?;:"'()]/g,''))}" data-voice="${v}">${esc(tk)}</button>`).join('')}
+      </div>
+    </div>
+    <div class="row">
+      <button class="pill" style="background:var(--bl);color:#fff" onclick="${shadowState.recBusy?'stopRec()':'startRec()'}">${shadowState.recBusy?'⏹️ إيقاف':'🎙️ سجّل صوتك'}</button>
+      ${shadowState.recUrl ? `<button class="pill" onclick="playRec()">▶️ صوتي</button>` : ''}
+      <label style="font-size:13px;color:var(--mu)"><input type="checkbox" ${shadowState.autoAdvance?'checked':''} onchange="shadowState.autoAdvance=this.checked"> تلقائي</label>
+    </div>
+    <div style="display:flex;gap:10px;direction:ltr"><button class="pill" style="flex:1;justify-content:center" onclick="shStep(-1)">‹</button><button class="pill" style="flex:1;justify-content:center;background:var(--bl);color:#fff" onclick="shStep(1)">Next ›</button></div>
+  </div>`;
+}
+async function playShadow() {
+  const items = topicsForLevel(lvl);
+  const w = items[shadowState.lessonIdx]?.w[shadowState.wordIdx];
+  if (!w) return;
+  await say(w[4] || w[0], { voice: shadowState.customGender || S.voiceGender || 'female' });
+  if (shadowState.autoAdvance && tab === 'shadow') setTimeout(() => { if (tab === 'shadow' && shadowState.autoAdvance) shStep(1); }, 600);
+}
+function shStep(d) {
+  stopAudio();
+  const items = topicsForLevel(lvl);
+  const lesson = items[shadowState.lessonIdx];
+  if (!lesson) return;
+  shadowState.wordIdx += d;
+  if (shadowState.wordIdx >= lesson.w.length) { shadowState.lessonIdx = (shadowState.lessonIdx + 1) % items.length; shadowState.wordIdx = 0; }
+  else if (shadowState.wordIdx < 0) { shadowState.lessonIdx = (shadowState.lessonIdx - 1 + items.length) % items.length; shadowState.wordIdx = items[shadowState.lessonIdx].w.length - 1; }
+  shadowState.recUrl = null;
+  home();
+}
+async function startRec() {
+  stopAudio();
+  if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === 'undefined') return toast('المتصفح لا يدعم التسجيل');
+  try {
+    const st = await navigator.mediaDevices.getUserMedia({ audio:true });
+    shadowState.chunks = [];
+    const mr = new MediaRecorder(st);
+    shadowState.recorder = mr; shadowState.recBusy = true;
+    mr.ondataavailable = e => { if (e.data.size) shadowState.chunks.push(e.data); };
+    mr.onstop = () => {
+      st.getTracks().forEach(t => t.stop());
+      if (shadowState.recUrl) URL.revokeObjectURL(shadowState.recUrl);
+      shadowState.recUrl = URL.createObjectURL(new Blob(shadowState.chunks, { type:mr.mimeType || 'audio/webm' }));
+      shadowState.recBusy = false; home();
+    };
+    mr.start(); home();
+  } catch(e) { shadowState.recBusy = false; toast('اسمح بالوصول للميكروفون'); }
+}
+function stopRec() { if (shadowState.recorder && shadowState.recBusy) try { shadowState.recorder.stop(); } catch(e) {} }
+function playRec() { if (!shadowState.recUrl) return; stopAudio(); const a = new Audio(shadowState.recUrl); activeAudio = a; a.play().catch(() => {}); }
+
+function nextPracticeQ(items) {
+  const pool = [];
+  items.forEach(t => t.w.forEach(w => pool.push(w)));
+  if (!pool.length) return;
+  const w = pool[Math.floor(Math.random() * pool.length)];
+  practiceState.q = { w, opts: quizOpts(w) };
+  practiceState.answered = false; practiceState.selected = -1;
+}
+function buildPracticeHtml(items) {
+  if (!practiceState.q) nextPracticeQ(items);
+  const q = practiceState.q;
+  if (!q) return '<div class="soon">لا توجد أسئلة</div>';
+  return `<div class="sv">
+    <div style="text-align:center;margin:10px 0">
+      <div style="font-size:64px">${esc(q.w[3])}</div>
+      <div style="display:flex;justify-content:center;gap:10px;margin:10px 0">
+        <button class="pill" style="background:var(--bl);color:#fff" data-speak="${esc(q.w[0])}">🔊 استمع</button>
+        <button class="pill" data-speak="${esc(q.w[0])}" data-slow="1">🐢 بطيء</button>
+      </div>
+    </div>
+    <div style="display:flex;flex-direction:column;gap:10px">
+      ${q.opts.map((o, i) => `<button class="opt ${practiceState.answered?(o.ok?'good':i===practiceState.selected?'bad':''):''}" ${practiceState.answered?'disabled':''} onclick="ansPr(${i})">${esc(o.ar)}</button>`).join('')}
+    </div>
+    ${practiceState.answered ? `<button class="pill" style="width:100%;justify-content:center;background:var(--bl);color:#fff;margin-top:12px;padding:14px" onclick="nextPracticeQ(topicsForLevel(lvl));home()">Next ›</button>` : ''}
+  </div>`;
+}
+function ansPr(i) {
+  practiceState.answered = true; practiceState.selected = i;
+  const ok = !!practiceState.q.opts[i]?.ok;
+  if (practiceState.q.w[7]) api('/api/reviews/' + practiceState.q.w[7], { m:'POST', b:{ correct:ok } }).catch(() => {});
+  home();
+}
+
+function buildFeedHtml(items) {
+  const rows = [];
+  items.forEach(t => t.w.forEach(w => { if (w[4] && rows.length < 40) rows.push(w); }));
+  return `<div class="sv">${rows.map(w => `<div class="row" style="flex-direction:column;align-items:stretch">
+    <div style="display:flex;justify-content:space-between;align-items:center;direction:ltr">
+      <span>${esc(w[4])}</span>
+      <button data-speak="${esc(w[4])}" style="color:var(--bl);font-size:20px">🔊</button>
+    </div>
+    <div style="color:var(--bl);font-size:14px">${esc(w[5])}</div>
+  </div>`).join('')}</div>`;
+}
+
+function buildChatHtml() {
+  const list = chatState.dialogues[lvl] || [];
+  if (!list.length) return '<div class="soon">لا توجد محادثات</div>';
+  if (chatState.idx >= list.length) chatState.idx = 0;
+  const dlg = list[chatState.idx];
+  return `<div class="sv">
+    <div style="display:flex;gap:6px;margin-bottom:10px;overflow-x:auto">
+      ${list.map((d, i) => `<button class="pill" style="${i===chatState.idx?'background:var(--bl);color:#fff':''}" onclick="stopAudio();chatState.idx=${i};home()">${esc(d.emoji)} ${esc(d.titleAr)}</button>`).join('')}
+    </div>
+    ${dlg.lines.map(ln => `<div class="row" style="flex-direction:column;align-items:stretch">
+      <div style="display:flex;justify-content:space-between;align-items:center">
+        <span style="font-size:13px;color:var(--mu)">${esc(ln.name)}</span>
+        <button data-speak="${esc(ln.en)}" data-voice="${ln.role}" style="color:var(--bl);font-size:20px">🔊</button>
+      </div>
+      <div style="direction:ltr">${esc(ln.en)}</div>
+      <div style="color:var(--bl);font-size:13px">${esc(ln.ar)}</div>
+    </div>`).join('')}
+  </div>`;
+}
+
+// ===== الملف الشخصي وتسجيل الدخول =====
+let authState = {
+  mode: 'login',
+  email: '',
+  name: '',
+  remember: true,
+  showPw: false,
+  showPw2: false,
+  busy: '',
+  err: '',
+  info: '',
+  resetToken: ''
+};
+let fbRuntime = null;
+
+try {
+  const sp = new URLSearchParams(location.search);
+  const rt = sp.get('reset_token') || '';
+  if (rt) {
+    authState.mode = 'reset';
+    authState.resetToken = rt;
+    if (history.replaceState) history.replaceState(null, '', location.pathname + location.hash);
+  }
+} catch(e) {}
+
+async function getFirebaseAuth() {
+  if (fbRuntime) return fbRuntime;
+  const cfg = await fetch('/api/auth/config').then(r => r.json()).catch(() => null);
+  if (!cfg?.googleEnabled || !cfg.firebase?.apiKey) return null;
+  const [{ initializeApp, getApps }, { getAuth, GoogleAuthProvider, signInWithPopup, sendPasswordResetEmail, signOut }] = await Promise.all([
+    import('https://www.gstatic.com/firebasejs/11.0.2/firebase-app.js'),
+    import('https://www.gstatic.com/firebasejs/11.0.2/firebase-auth.js')
+  ]);
+  const app = getApps().length ? getApps()[0] : initializeApp(cfg.firebase);
+  const auth = getAuth(app);
+  fbRuntime = { auth, GoogleAuthProvider, signInWithPopup, sendPasswordResetEmail, signOut };
+  return fbRuntime;
+}
+
+function logout() {
+  stopAudio();
+  setSavedToken('', false);
+  authState.err = '';
+  authState.info = '';
+  authState.busy = '';
+  if (fbRuntime) fbRuntime.signOut(fbRuntime.auth).catch(() => {});
+  authView('login');
+}
+function profileView() {
+  stopAudio();
+  A.innerHTML = `<div class="hd"><button class="ib" onclick="home()">‹</button><b style="font-size:20px">Profile</b></div>
+    <div class="done">
+      <div style="font-size:70px">👤</div>
+      <h2>${esc(S.name||'')}</h2>
+      <p>⭐ ${S.xp} XP &nbsp; 🔥 ${S.streak}</p>
+      <button class="pill" style="background:var(--bl);color:#fff" onclick="openVoiceModal()">🎙️ الصوت (${S.voiceGender==='male'?'👨 رجالي':'👩 نسائي'})</button>
+      <button class="pill" onclick="lb()">🏆 المتصدرون</button>
+      <button class="pill" onclick="logout()">تسجيل الخروج</button>
+    </div>`;
+  renderModal();
+}
+async function lb() {
+  try {
+    const r = await api('/api/leaderboard');
+    A.innerHTML = `<div class="hd"><button class="ib" onclick="profileView()">‹</button><b style="font-size:20px">🏆 هذا الأسبوع</b></div>
+      <div class="sv">${r.map((u, i) => `<div class="row"><span>${i+1}. ${esc(u.name)}</span><span>${u.xp} XP</span></div>`).join('') || '<p style="text-align:center">لا يوجد بيانات</p>'}</div>`;
+  } catch(e) {}
+}
+
+function syncAuthFields() {
+  const em = $('#auth-em'); if (em) authState.email = em.value;
+  const nm = $('#auth-nm'); if (nm) authState.name = nm.value;
+  const rm = $('#auth-rem'); if (rm) authState.remember = rm.checked;
+}
+
+function setAuthMode(mode, clearFeedback = true) {
+  syncAuthFields();
+  authState.mode = mode;
+  authState.busy = '';
+  authState.showPw = false;
+  authState.showPw2 = false;
+  if (clearFeedback) { authState.err = ''; authState.info = ''; }
+  authView();
+}
+
+function toggleAuthEye(which) {
+  syncAuthFields();
+  const pwVal = $('#auth-pw')?.value || '';
+  const pw2Val = $('#auth-pw2')?.value || '';
+  if (which === 2) authState.showPw2 = !authState.showPw2;
+  else authState.showPw = !authState.showPw;
+  authView();
+  if ($('#auth-pw')) $('#auth-pw').value = pwVal;
+  if ($('#auth-pw2')) $('#auth-pw2').value = pw2Val;
+}
+
+const GOOGLE_SVG = `<svg width="20" height="20" viewBox="0 0 24 24" aria-hidden="true"><path fill="#4285F4" d="M23.745 12.27c0-.7-.06-1.4-.19-2.07H12v4.51h6.6c-.29 1.52-1.14 2.82-2.4 3.68v3.05h3.88c2.27-2.09 3.665-5.17 3.665-9.17Z"/><path fill="#34A853" d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.88-3.05c-1.08.72-2.45 1.16-4.05 1.16-3.12 0-5.77-2.11-6.72-4.96H1.29v3.14C3.26 21.3 7.31 24 12 24Z"/><path fill="#FBBC05" d="M5.28 14.24c-.24-.72-.38-1.49-.38-2.24s.14-1.52.38-2.24V6.62H1.29C.47 8.24 0 10.06 0 12s.47 3.76 1.29 5.38l3.99-3.14Z"/><path fill="#EA4335" d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.31 0 3.26 2.7 1.29 6.62l3.99 3.14c.95-2.85 3.6-4.96 6.72-4.96Z"/></svg>`;
+
+function authView(modeArg, errArg) {
+  if (typeof modeArg === 'string') authState.mode = modeArg;
+  else if (modeArg === true) authState.mode = 'register';
+  else if (modeArg === false) authState.mode = 'login';
+  if (typeof errArg === 'string') authState.err = errArg;
+
+  const m = authState.mode;
+  const busy = !!authState.busy;
+  const titles = {
+    login: ['مرحباً بعودتك', 'Welcome Back · سجل دخولك لمتابعة رحلتك'],
+    register: ['إنشاء حساب جديد', 'ابدأ رحلتك لتعلم الإنجليزية خطوة بخطوة'],
+    forgot: ['استعادة كلمة المرور', 'أدخل بريدك الإلكتروني وسنرسل لك رابط الاستعادة'],
+    reset: ['تعيين كلمة مرور جديدة', 'اختر كلمة مرور قوية مكونة من 8 أحرف على الأقل']
+  }[m] || ['مرحباً بعودتك', 'Welcome Back'];
+
+  const googleBtn = `<div class="auth-div"><span>OR</span></div>
+    <button type="button" class="auth-btn auth-btn-google" ${busy?'disabled':''} onclick="doGoogleAuth()">
+      ${authState.busy==='google' ? '<span class="auth-spin" style="color:#4285F4"></span><span>جاري الربط مع Google...</span>' : `${GOOGLE_SVG}<span>تسجيل الدخول بحساب Google</span>`}
+    </button>`;
+
+  let formHtml = '';
+  if (m === 'login') {
+    formHtml = `<form onsubmit="event.preventDefault();doAuth(false)" novalidate>
+      <div class="auth-field">
+        <label class="auth-label" for="auth-em">البريد الإلكتروني (Email)</label>
+        <input id="auth-em" class="auth-inp ltr" type="email" autocomplete="email" placeholder="name@example.com" value="${esc(authState.email)}" ${busy?'disabled':''}>
+      </div>
+      <div class="auth-field">
+        <label class="auth-label" for="auth-pw">كلمة المرور (Password)</label>
+        <div class="auth-inp-wrap">
+          <input id="auth-pw" class="auth-inp ltr has-eye" type="${authState.showPw?'text':'password'}" autocomplete="current-password" placeholder="••••••••" ${busy?'disabled':''}>
+          <button type="button" class="auth-eye" aria-label="إظهار أو إخفاء كلمة المرور" onclick="toggleAuthEye(1)">${authState.showPw?'🙈':'👁️'}</button>
+        </div>
+      </div>
+      <div class="auth-row">
+        <label class="auth-chk"><input id="auth-rem" type="checkbox" ${authState.remember?'checked':''} onchange="authState.remember=this.checked"><span>تذكر تسجيل الدخول</span></label>
+        <button type="button" class="auth-link" onclick="setAuthMode('forgot')">نسيت كلمة المرور؟</button>
+      </div>
+      <button type="submit" class="auth-btn auth-btn-primary" ${busy?'disabled':''}>
+        ${authState.busy==='submit' ? '<span class="auth-spin"></span><span>جاري تسجيل الدخول...</span>' : 'تسجيل الدخول'}
+      </button>
+      ${googleBtn}
+    </form>
+    <div class="auth-foot">ليس لديك حساب؟ <button type="button" class="auth-link" onclick="setAuthMode('register')">إنشاء حساب جديد</button></div>`;
+  } else if (m === 'register') {
+    formHtml = `<form onsubmit="event.preventDefault();doAuth(true)" novalidate>
+      <div class="auth-field">
+        <label class="auth-label" for="auth-nm">الاسم الكامل</label>
+        <input id="auth-nm" class="auth-inp" type="text" autocomplete="name" placeholder="أدخل اسمك" value="${esc(authState.name)}" ${busy?'disabled':''}>
+      </div>
+      <div class="auth-field">
+        <label class="auth-label" for="auth-em">البريد الإلكتروني (Email)</label>
+        <input id="auth-em" class="auth-inp ltr" type="email" autocomplete="email" placeholder="name@example.com" value="${esc(authState.email)}" ${busy?'disabled':''}>
+      </div>
+      <div class="auth-field">
+        <label class="auth-label" for="auth-pw">كلمة المرور (8 أحرف على الأقل)</label>
+        <div class="auth-inp-wrap">
+          <input id="auth-pw" class="auth-inp ltr has-eye" type="${authState.showPw?'text':'password'}" autocomplete="new-password" placeholder="••••••••" ${busy?'disabled':''}>
+          <button type="button" class="auth-eye" aria-label="إظهار أو إخفاء كلمة المرور" onclick="toggleAuthEye(1)">${authState.showPw?'🙈':'👁️'}</button>
+        </div>
+      </div>
+      <div class="auth-field">
+        <label class="auth-label" for="auth-pw2">تأكيد كلمة المرور</label>
+        <div class="auth-inp-wrap">
+          <input id="auth-pw2" class="auth-inp ltr has-eye" type="${authState.showPw2?'text':'password'}" autocomplete="new-password" placeholder="••••••••" ${busy?'disabled':''}>
+          <button type="button" class="auth-eye" aria-label="إظهار أو إخفاء تأكيد كلمة المرور" onclick="toggleAuthEye(2)">${authState.showPw2?'🙈':'👁️'}</button>
+        </div>
+      </div>
+      <button type="submit" class="auth-btn auth-btn-primary" style="margin-top:6px" ${busy?'disabled':''}>
+        ${authState.busy==='submit' ? '<span class="auth-spin"></span><span>جاري إنشاء الحساب...</span>' : 'إنشاء حساب'}
+      </button>
+      ${googleBtn}
+    </form>
+    <div class="auth-foot">لديك حساب بالفعل؟ <button type="button" class="auth-link" onclick="setAuthMode('login')">تسجيل الدخول</button></div>`;
+  } else if (m === 'forgot') {
+    formHtml = `<form onsubmit="event.preventDefault();doForgot()" novalidate>
+      <div class="auth-field">
+        <label class="auth-label" for="auth-em">البريد الإلكتروني المسجّل</label>
+        <input id="auth-em" class="auth-inp ltr" type="email" autocomplete="email" placeholder="name@example.com" value="${esc(authState.email)}" ${busy?'disabled':''}>
+      </div>
+      <button type="submit" class="auth-btn auth-btn-primary" style="margin-top:6px" ${busy?'disabled':''}>
+        ${authState.busy==='submit' ? '<span class="auth-spin"></span><span>جاري الإرسال...</span>' : 'إرسال رابط إعادة التعيين'}
+      </button>
+    </form>
+    <div class="auth-foot"><button type="button" class="auth-link" onclick="setAuthMode('login')">‹ العودة إلى تسجيل الدخول</button></div>`;
+  } else {
+    formHtml = `<form onsubmit="event.preventDefault();doResetPassword()" novalidate>
+      <div class="auth-field">
+        <label class="auth-label" for="auth-pw">كلمة المرور الجديدة</label>
+        <div class="auth-inp-wrap">
+          <input id="auth-pw" class="auth-inp ltr has-eye" type="${authState.showPw?'text':'password'}" autocomplete="new-password" placeholder="••••••••" ${busy?'disabled':''}>
+          <button type="button" class="auth-eye" aria-label="إظهار أو إخفاء كلمة المرور" onclick="toggleAuthEye(1)">${authState.showPw?'🙈':'👁️'}</button>
+        </div>
+      </div>
+      <div class="auth-field">
+        <label class="auth-label" for="auth-pw2">تأكيد كلمة المرور الجديدة</label>
+        <div class="auth-inp-wrap">
+          <input id="auth-pw2" class="auth-inp ltr has-eye" type="${authState.showPw2?'text':'password'}" autocomplete="new-password" placeholder="••••••••" ${busy?'disabled':''}>
+          <button type="button" class="auth-eye" aria-label="إظهار أو إخفاء تأكيد كلمة المرور" onclick="toggleAuthEye(2)">${authState.showPw2?'🙈':'👁️'}</button>
+        </div>
+      </div>
+      <button type="submit" class="auth-btn auth-btn-primary" style="margin-top:6px" ${busy?'disabled':''}>
+        ${authState.busy==='submit' ? '<span class="auth-spin"></span><span>جاري التحديث...</span>' : 'حفظ كلمة المرور الجديدة'}
+      </button>
+    </form>
+    <div class="auth-foot"><button type="button" class="auth-link" onclick="setAuthMode('login')">‹ العودة إلى تسجيل الدخول</button></div>`;
+  }
+
+  A.innerHTML = `<div class="auth-screen"><div class="auth-card">
+    <div class="auth-head">
+      <div class="auth-logo">📚</div>
+      <div class="auth-brand">Learn English</div>
+      <h1 class="auth-title">${esc(titles[0])}</h1>
+      <p class="auth-sub">${esc(titles[1])}</p>
+    </div>
+    ${authState.err ? `<div class="auth-alert err" role="alert">${esc(authState.err)}</div>` : ''}
+    ${authState.info ? `<div class="auth-alert ok" role="status">${esc(authState.info)}</div>` : ''}
+    ${formHtml}
+  </div></div>`;
+}
+
+function validEmail(v) { return /^\S+@\S+\.\S+$/.test(String(v || '').trim()); }
+
+async function doAuth(reg) {
+  if (authState.busy) return;
+  syncAuthFields();
+  const email = (authState.email || '').trim().toLowerCase();
+  const password = $('#auth-pw')?.value || '';
+  const confirmPassword = $('#auth-pw2')?.value || '';
+  const name = (authState.name || '').trim();
+  const remember = authState.remember !== false;
+
+  if (reg && !name) { authState.err = 'يرجى إدخال الاسم الكامل.'; authState.info = ''; return authView(); }
+  if (!email) { authState.err = 'يرجى إدخال البريد الإلكتروني.'; authState.info = ''; return authView(); }
+  if (!validEmail(email)) { authState.err = 'صيغة البريد الإلكتروني غير صحيحة.'; authState.info = ''; return authView(); }
+  if (!password) { authState.err = 'يرجى إدخال كلمة المرور.'; authState.info = ''; return authView(); }
+  if (reg && password.length < 8) { authState.err = 'يجب أن تتكون كلمة المرور من 8 أحرف على الأقل.'; authState.info = ''; return authView(); }
+  if (reg && password !== confirmPassword) { authState.err = 'كلمتا المرور غير متطابقتين.'; authState.info = ''; return authView(); }
+
+  authState.busy = 'submit';
+  authState.err = '';
+  authState.info = '';
+  authView();
+
+  try {
+    const body = reg ? { name, email, password, confirmPassword } : { email, password };
+    const r = await api(reg ? '/api/register' : '/api/login', { m: 'POST', b: body });
+    authState.busy = '';
+    setSavedToken(r.token, remember);
+    boot();
+  } catch(e) {
+    authState.busy = '';
+    authState.err = e.message || 'تعذر إتمام العملية.';
+    authView();
+  }
+}
+
+async function doGoogleAuth() {
+  if (authState.busy) return;
+  syncAuthFields();
+  const remember = authState.remember !== false;
+  authState.busy = 'google';
+  authState.err = '';
+  authState.info = '';
+  authView();
+
+  try {
+    const fb = await getFirebaseAuth();
+    if (!fb) throw new Error('خدمة تسجيل الدخول عبر Google غير مفعلة حاليًا.');
+    const provider = new fb.GoogleAuthProvider();
+    provider.setCustomParameters({ prompt: 'select_account' });
+    const cred = await fb.signInWithPopup(fb.auth, provider);
+    const idToken = await cred.user.getIdToken();
+    const r = await api('/api/auth/google', { m: 'POST', b: { idToken } });
+    authState.busy = '';
+    setSavedToken(r.token, remember);
+    boot();
+  } catch(e) {
+    authState.busy = '';
+    const code = e?.code || '';
+    if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
+      authState.err = 'تم إلغاء نافذة تسجيل الدخول بحساب Google. يمكنك المحاولة مرة أخرى.';
+    } else if (code === 'auth/popup-blocked') {
+      authState.err = 'قام المتصفح بحظر النافذة المنبثقة. يرجى السماح بالنوافذ المنبثقة لهذا الموقع.';
+    } else if (code === 'auth/unauthorized-domain') {
+      authState.err = 'النطاق الحالي غير مضاف في إعدادات النطاقات المصرح بها في Firebase.';
+    } else if (code === 'auth/network-request-failed') {
+      authState.err = 'تعذر الاتصال بخدمة Google. تحقق من اتصالك بالإنترنت.';
+    } else {
+      authState.err = e?.message || 'تعذر تسجيل الدخول بحساب Google.';
+    }
+    authView();
+  }
+}
+
+async function doForgot() {
+  if (authState.busy) return;
+  syncAuthFields();
+  const email = (authState.email || '').trim().toLowerCase();
+  if (!validEmail(email)) { authState.err = 'يرجى إدخال بريد إلكتروني صحيح.'; authState.info = ''; return authView(); }
+
+  authState.busy = 'submit';
+  authState.err = '';
+  authState.info = '';
+  authView();
+
+  try {
+    const [res, fb] = await Promise.all([
+      api('/api/forgot-password', { m: 'POST', b: { email } }),
+      getFirebaseAuth().catch(() => null)
+    ]);
+    if (fb) await fb.sendPasswordResetEmail(fb.auth, email).catch(() => {});
+    authState.busy = '';
+    authState.info = res.message || 'تم إرسال تعليمات إعادة تعيين كلمة المرور إذا كان البريد مسجلاً لدينا.';
+    authView();
+  } catch(e) {
+    authState.busy = '';
+    authState.err = e.message || 'تعذر إرسال طلب استعادة كلمة المرور.';
+    authView();
+  }
+}
+
+async function doResetPassword() {
+  if (authState.busy) return;
+  const password = $('#auth-pw')?.value || '';
+  const confirmPassword = $('#auth-pw2')?.value || '';
+  if (password.length < 8) { authState.err = 'يجب أن تتكون كلمة المرور من 8 أحرف على الأقل.'; return authView(); }
+  if (password !== confirmPassword) { authState.err = 'كلمتا المرور غير متطابقتين.'; return authView(); }
+
+  authState.busy = 'submit';
+  authState.err = '';
+  authState.info = '';
+  authView();
+
+  try {
+    const res = await api('/api/reset-password', { m: 'POST', b: { token: authState.resetToken, password, confirmPassword } });
+    authState.busy = '';
+    authState.resetToken = '';
+    authState.mode = 'login';
+    authState.info = res.message || 'تم تحديث كلمة المرور بنجاح.';
+    authView();
+  } catch(e) {
+    authState.busy = '';
+    authState.err = e.message || 'تعذر تحديث كلمة المرور.';
+    authView();
+  }
+}
+
+async function boot() {
+  if (!TOKEN) return authView();
+  try {
+    const [c, m, dlg] = await Promise.all([api('/api/course'), api('/api/me'), api('/api/dialogues').catch(() => ({ dialogues:{} }))]);
+    DB = c.topics || {}; TODAY = c.today || ''; DAILY_BY_LV = c.dailyByLevel || {};
+    Object.assign(S, m);
+    lvl = m.level || 'A1'; shadowState.lv = lvl;
+    chatState.dialogues = dlg.dialogues || {};
+    home();
+  } catch(e) { authView(); }
+}
 boot();
 </script></body></html>

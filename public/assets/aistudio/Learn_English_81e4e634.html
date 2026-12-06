@@ -1,0 +1,185 @@
+<!DOCTYPE html>
+<html lang="ar"><head><meta charset="utf-8"><title>Learn English</title>
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<style>
+:root{--bg:#121212;--card:#232323;--tx:#fff;--mu:#8a8a8f;--bl:#4f8cff;--dim:#3a3a3c;--ok:#34c759;--er:#ff453a;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+@media (prefers-color-scheme:light){:root:not([data-theme=dark]){--bg:#f4f5f7;--card:#e6e8ec;--tx:#111;--mu:#666;--dim:#c9ccd2}}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{height:100%;margin:0}
+body{background:var(--bg);color:var(--tx);font-family:-apple-system,"Segoe UI",Tahoma,Arial,sans-serif;max-width:480px;margin:0 auto;overflow:hidden}
+#app{height:100%;display:flex;flex-direction:column}
+button{font:inherit;color:inherit;border:0;background:none;cursor:pointer}
+.top{display:flex;gap:8px;padding:12px 14px 4px}
+.pill{background:var(--card);border-radius:30px;padding:9px 14px;font-weight:700;display:flex;align-items:center;gap:8px}
+.lv{display:flex;background:var(--card);border-radius:30px;margin:8px 14px;padding:5px}
+.lv button{flex:1;padding:12px 0;border-radius:24px;font-weight:700}
+.lv .on{background:#2b8be0;color:#fff}
+.lcard{margin:8px 14px;background:#d6e9f8;color:#1d4e7a;border-radius:28px;padding:18px 22px;display:flex;justify-content:space-between;align-items:center}
+.lcard b{font-size:48px}
+.cnt{background:#eef6fd;border-radius:20px;padding:6px 12px;font-weight:700;display:inline-block}
+.ring{width:84px;height:84px;border-radius:50%;display:grid;place-items:center;font-weight:800;font-size:20px}
+.ring span{background:#eef6fd;width:62px;height:62px;border-radius:50%;display:grid;place-items:center}
+#path{flex:1;overflow-y:auto;padding:10px 0 30px}
+.node{display:flex;flex-direction:column;align-items:center;width:130px;margin-bottom:26px;font-weight:700}
+.node .c{width:96px;height:96px;border-radius:50%;border:5px solid var(--dim);background:#1d3447;display:grid;place-items:center;font-size:46px;margin:4px 0}
+.stars{color:var(--dim);letter-spacing:2px;font-size:20px}.stars .g{color:#ffc400}
+.nav{display:flex;border-top:1px solid var(--dim);padding:8px 0 6px}
+.nav button{flex:1;font-size:12px;color:var(--mu);display:flex;flex-direction:column;align-items:center;gap:2px;font-weight:600}
+.nav button i{font-style:normal;font-size:22px}.nav .on{color:var(--bl)}
+.soon{flex:1;display:grid;place-items:center;color:var(--mu);text-align:center;padding:20px}
+.hd{display:flex;align-items:center;gap:12px;padding:12px 14px}
+.hd .bar{flex:1;height:14px;background:var(--card);border-radius:10px;overflow:hidden}
+.hd .bar div{height:100%;background:var(--bl);border-radius:10px;transition:width .3s}
+.ib{font-size:24px;width:36px}
+.stage{flex:1;display:flex;flex-direction:column;position:relative;overflow:hidden;min-height:0}
+.side{position:absolute;top:14px;display:flex;flex-direction:column;gap:18px;align-items:center;font-size:26px}
+.side.l{left:22px}.side.r{right:22px}
+.em{font-size:130px;text-align:center;margin-top:30px;line-height:1.1}
+.en{font-size:46px;font-weight:800;text-align:center;margin-top:18px}
+.ar{font-size:34px;font-weight:800;color:var(--bl);text-align:center;margin-top:8px}
+.df{display:flex;justify-content:center;align-items:center;gap:16px;color:var(--mu);font-size:18px;margin-top:10px;padding:0 14px;text-align:center}
+.entg{border:2px solid var(--dim);border-radius:20px;padding:5px 14px;font-weight:800;font-size:15px;color:var(--mu)}
+.cnt2{position:absolute;bottom:14px;width:100%;text-align:center;color:var(--mu)}
+.foot{display:flex;gap:12px;padding:10px 14px 16px;direction:ltr}
+.foot .nx{flex:1;background:var(--bl);color:#fff;font-weight:800;font-size:20px;border-radius:40px;padding:18px}
+.foot .nx:disabled{opacity:.35}
+.foot .bk{width:56px;background:var(--card);border-radius:50%;font-size:22px}
+.wd{text-align:center;margin:18px 10px 0;direction:ltr;font-size:44px;font-weight:800;line-height:1.5}
+.wd.s{font-size:32px}
+.w{display:inline-block;margin:0 9px;white-space:nowrap}
+.l{display:inline-block;min-width:.5em;border-bottom:4px solid var(--dim);margin:0 2px;color:var(--dim);border-radius:2px}
+.l.t{color:var(--tx)}.l.cur{border-color:var(--bl)}
+.hide .l:not(.t){color:transparent}
+.ok .l{color:var(--ok);border-color:var(--ok)}
+.shake{animation:sh .25s}@keyframes sh{25%{transform:translateX(-8px)}75%{transform:translateX(8px)}}
+.hint{text-align:center;font-size:26px;color:var(--mu);margin-top:6px}
+.hint b{color:var(--bl)}
+.ghost{position:absolute;opacity:0;pointer-events:none;left:0;top:0;width:1px;height:1px}
+.done{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;text-align:center}
+.done .stars{font-size:44px}
+.toast{position:fixed;bottom:90px;left:50%;transform:translateX(-50%);background:var(--card);padding:10px 18px;border-radius:20px;font-weight:700;z-index:9}
+.sv{padding:10px 14px;overflow:auto;flex:1}
+.sv div{background:var(--card);border-radius:16px;padding:12px 16px;margin-bottom:8px;display:flex;justify-content:space-between;font-weight:700}
+</style></head><body>
+<div id="app"></div>
+<script>
+// ===== قاعدة البيانات (Words DB) — [en, ar, تعريف, emoji, جملة EN, جملة AR] =====
+const DB={
+ home:{t:'Home',e:'🏠',w:[
+  ['house','بيت','مبنى يسكن فيه الناس','🏠','My house is near the school','بيتي قريب من المدرسة'],
+  ['home','منزل','المكان اللي تسكن فيه','🏡','I want to go home','أبي أروح البيت'],
+  ['apartment','شقة','بيت داخل بناية كبيرة','🏢','I live in an apartment','أسكن في شقة'],
+  ['room','غرفة','جزء من البيت أو البناية','🛋️','This room is clean','هذي الغرفة نظيفة'],
+  ['kitchen','مطبخ','المكان اللي نطبخ فيه','🍳','Mom is in the kitchen','أمي في المطبخ'],
+  ['bathroom','حمام','المكان اللي نستحم فيه','🚿','The bathroom is small','الحمام صغير'],
+  ['bedroom','غرفة نوم','المكان اللي ننام فيه','🛏️','My bedroom is big','غرفة نومي كبيرة'],
+  ['door','باب','نفتحه عشان ندخل أو نطلع','🚪','Please open the door','لو سمحت افتح الباب'],
+  ['window','نافذة','فتحة في الجدار فيها زجاج','🪟','Close the window','سكر النافذة'],
+  ['garden','حديقة','مساحة فيها نباتات وأشجار','🌳','We have a nice garden','عندنا حديقة حلوة']]},
+ family:{t:'Family',e:'👨‍👩‍👧',w:[
+  ['father','أب','الرجل اللي عنده أولاد','👨','My father is kind','أبوي طيب'],
+  ['mother','أم','المرأة اللي عندها أولاد','👩','My mother cooks well','أمي تطبخ زين'],
+  ['brother','أخ','ولد من نفس الأب والأم','👦','I have one brother','عندي أخ واحد'],
+  ['sister','أخت','بنت من نفس الأب والأم','👧','My sister is young','أختي صغيرة'],
+  ['grandfather','جد','أبو الأب أو أبو الأم','👴','My grandfather is old','جدي كبير في السن'],
+  ['grandmother','جدة','أم الأب أو أم الأم','👵','I love my grandmother','أحب جدتي']]},
+ colors:{t:'Colors',e:'🎨',w:[
+  ['red','أحمر','لون الدم والتفاح','🔴','The apple is red','التفاحة حمراء'],
+  ['blue','أزرق','لون السماء والبحر','🔵','The sky is blue','السماء زرقاء'],
+  ['green','أخضر','لون العشب والأشجار','🟢','The grass is green','العشب أخضر'],
+  ['yellow','أصفر','لون الشمس والموز','🟡','The sun is yellow','الشمس صفراء'],
+  ['black','أسود','لون الليل','⚫','The cat is black','القطة سوداء'],
+  ['white','أبيض','لون الثلج','⚪','The snow is white','الثلج أبيض']]}
+};
+const LV=['A1','A2','B1','B2','C1','C2'];
+let S={done:{},saved:[],streak:1,last:''};
+try{S=Object.assign(S,JSON.parse(localStorage.getItem('le')||'{}'))}catch(e){}
+const save=()=>{try{localStorage.setItem('le',JSON.stringify(S))}catch(e){}};
+const today=new Date().toISOString().slice(0,10);
+if(S.last!==today){const y=new Date(Date.now()-864e5).toISOString().slice(0,10);S.streak=S.last===y?S.streak+1:1;S.last=today;save()}
+const $=s=>document.querySelector(s),A=$('#app');
+let lvl='A1',tab='learn',L=null,hidden=false,showEn=false;
+
+// ===== الصوت: ملفات صوت بشرية (فتاة) أولاً، ثم صوت الجهاز كبديل =====
+const AUDIO_PATH='audio/'; // ضع هنا تسجيلات المعلّمة: audio/house.mp3 ...
+let voice=null;
+function pickVoice(){const v=speechSynthesis.getVoices().filter(x=>/^en/i.test(x.lang));
+ voice=v.find(x=>/samantha|karen|zira|susan|victoria|ava|serena|female|google us/i.test(x.name))||v[0]||null}
+try{speechSynthesis.onvoiceschanged=pickVoice;pickVoice()}catch(e){}
+function say(txt,slow){
+ const slug=txt.toLowerCase().replace(/[^a-z0-9]+/g,'_');
+ const fb=()=>{try{speechSynthesis.cancel();const u=new SpeechSynthesisUtterance(txt);u.lang='en-US';u.rate=slow?.5:.85;u.pitch=1.15;if(voice)u.voice=voice;speechSynthesis.speak(u)}catch(e){}};
+ try{const a=new Audio(AUDIO_PATH+slug+(slow?'_slow':'')+'.mp3');a.onerror=fb;a.play().catch(fb)}catch(e){fb()}
+}
+function toast(m){const t=document.createElement('div');t.className='toast';t.textContent=m;document.body.appendChild(t);setTimeout(()=>t.remove(),1400)}
+
+// ===== الشاشة الرئيسية =====
+function total(){return Object.values(DB).reduce((a,t)=>a+t.w.length,0)}
+function learned(){return Object.keys(S.done).reduce((a,k)=>a+(DB[k]?DB[k].w.length:0),0)}
+function home(){
+ L=null;
+ const pct=Math.round(learned()/total()*100);
+ let h=`<div class="top"><div class="pill" onclick="savedView()">👤 Profile ›</div><div class="pill" style="flex:1" onclick="savedView()">🔖 Saved Words</div><div class="pill" style="color:#ffc400">🔥 ${S.streak}</div></div>
+ <div class="lv">${LV.map(l=>`<button class="${l===lvl?'on':''}" onclick="lvl='${l}';home()">${l}</button>`).join('')}</div>`;
+ if(tab!=='learn'){h+=`<div class="soon">${{shadow:'🗣️ Shadowing — قريباً',practice:'🎙️ Practice — قريباً',feed:'📰 Feed — قريباً',chat:'💬 Chat — قريباً'}[tab]}</div>`}
+ else if(lvl!=='A1'){h+=`<div class="soon">محتوى ${lvl} قريباً 🚧</div>`}
+ else{
+  h+=`<div class="lcard"><div><b>A1</b><br><span class="cnt">📚 ${learned()}/${total()}</span></div><div class="ring" style="background:conic-gradient(#2b8be0 ${pct}%,#fff 0)"><span>${pct}%</span></div></div><div id="path">`;
+  const off=[0,60,100];
+  Object.keys(DB).forEach((k,i)=>{const d=DB[k],st=S.done[k]||0;
+   h+=`<div class="node" style="margin-left:calc(50% - 65px + ${[0,50,90][i%3]-0}px - 40px)" onclick="start('${k}')"><div class="stars">${[1,2,3].map(n=>`<span class="${n<=st?'g':''}">★</span>`).join('')}</div><div class="c">${d.e}</div>${d.t}</div>`});
+  h+='</div>'}
+ h+=`<div class="nav">${[['learn','✏️','Learn'],['shadow','🗣️','Shadowing'],['practice','🎙️','Practice'],['feed','📰','Feed'],['chat','💬','Chat']].map(n=>`<button class="${tab===n[0]?'on':''}" onclick="tab='${n[0]}';home()"><i>${n[1]}</i>${n[2]}</button>`).join('')}</div>`;
+ A.innerHTML=h}
+function savedView(){A.innerHTML=`<div class="hd"><button class="ib" onclick="home()">‹</button><b style="font-size:20px">Saved Words</b></div><div class="sv">${S.saved.length?S.saved.map(w=>`<div><span>${w[0]}</span><span style="color:var(--bl)">${w[1]}</span></div>`).join(''):'<p style="text-align:center;color:var(--mu)">لا توجد كلمات محفوظة</p>'}</div>`}
+
+// ===== الدرس: بطاقات ← كتابة الكلمات ← كتابة الجمل =====
+function start(k){
+ const w=DB[k].w,steps=[];
+ w.forEach((x,i)=>steps.push({k:'card',x,n:i+1}));
+ w.forEach(x=>steps.push({k:'type',x,t:x[0]}));
+ w.slice(0,3).forEach(x=>steps.push({k:'type',x,t:x[4],sent:1}));
+ L={id:k,steps,i:0};hidden=false;showEn=false;render()}
+function isSaved(x){return S.saved.some(s=>s[0]===x[0])}
+function toggleSave(){const x=L.steps[L.i].x;if(isSaved(x))S.saved=S.saved.filter(s=>s[0]!==x[0]);else S.saved.push([x[0],x[1]]);save();render()}
+function go(d){L.i=Math.max(0,L.i+d);if(L.i>=L.steps.length)return finish();showEn=false;render()}
+function header(){return `<div class="hd"><button class="ib" onclick="home()">‹</button><div class="bar"><div style="width:${L.i/L.steps.length*100}%"></div></div><span style="font-weight:700">📚 ${S.saved.length}</span><button class="ib" onclick="toast('⚙️ Settings')">⚙️</button></div>`}
+function render(){
+ const s=L.steps[L.i],x=s.x;
+ if(s.k==='card'){
+  A.innerHTML=header()+`<div class="stage"><div class="side r"><button onclick="say('${x[0]}')" style="color:var(--bl)">🔊</button><button onclick="toggleSave()">${isSaved(x)?'🔖':'🏷️'}</button></div>
+  <div class="em">${x[3]}</div><div class="en">${x[0]}</div><div class="ar">${x[1]}</div>
+  <div class="df"><span class="entg" onclick="showEn=!showEn;render()">EN</span><span dir="${showEn?'ltr':'rtl'}">${showEn?x[4]:x[2]}</span></div>
+  <div class="cnt2">${s.n} / ${DB[L.id].w.length}</div></div>
+  <div class="foot">${L.i?'<button class="bk" onclick="go(-1)">‹</button>':''}<button class="nx" onclick="go(1)">Next</button></div>`;
+  setTimeout(()=>say(x[0]),250);
+ }else typing(s)}
+function typing(s){
+ const x=s.x,t=s.t;let pos=0,fin=false;
+ const words=t.split(' ');
+ const build=()=>{let i=0;return words.map(w=>`<span class="w">${[...w].map(c=>{const k=i++;return `<span class="l ${k<pos?'t':''} ${k===pos?'cur':''}">${c}</span>`}).join('')}</span>`).join(' ')};
+ A.innerHTML=header()+`<div class="stage">
+  <div class="side l"><button onclick="say(T,0)" style="color:var(--bl)">🔊</button><button onclick="say(T,1)" style="color:var(--bl)">🐢</button></div>
+  <div class="side r"><button id="eye">${hidden?'🙈':'👁️'}</button>${s.sent?'':'<button id="bm">'+(isSaved(x)?'🔖':'🏷️')+'</button>'}</div>
+  ${s.sent?'':`<div class="em" style="font-size:110px;margin-top:20px">${x[3]}</div>`}
+  <div class="wd ${s.sent?'s':''} ${hidden?'hide':''}" id="wd" style="${s.sent?'margin-top:130px':''}">${build()}</div>
+  <div class="ar" style="${s.sent?'font-size:26px;color:var(--mu);font-weight:500':''}">${s.sent?x[5]:x[1]}</div>
+  ${s.sent?'':`<div class="df"><span class="entg">EN</span><span>${x[2]}</span></div>`}
+  <input class="ghost" id="inp" autocapitalize="off" autocomplete="off" autocorrect="off" spellcheck="false"></div>
+  <div class="foot">${L.i?'<button class="bk" onclick="go(-1)">‹</button>':''}<button class="nx" id="nx" disabled onclick="go(1)">Next</button></div>`;
+ window.T=t;
+ const inp=$('#inp'),wd=$('#wd');inp.focus();
+ A.querySelector('.stage').onclick=e=>{if(!e.target.closest('button'))inp.focus()};
+ $('#eye').onclick=e=>{e.stopPropagation();hidden=!hidden;wd.classList.toggle('hide',hidden);$('#eye').textContent=hidden?'🙈':'👁️';inp.focus()};
+ if($('#bm'))$('#bm').onclick=e=>{e.stopPropagation();toggleSave()};
+ inp.oninput=()=>{
+  if(fin)return;const v=inp.value;
+  if(t.toLowerCase().startsWith(v.toLowerCase())){pos=v.length;wd.innerHTML=build();
+   if(pos===t.length){fin=true;wd.classList.add('ok');$('#nx').disabled=false;say(t);setTimeout(()=>{if(L&&L.steps[L.i]===s)go(1)},1100)}}
+  else{inp.value=t.slice(0,pos);wd.classList.remove('shake');void wd.offsetWidth;wd.classList.add('shake')}};
+ setTimeout(()=>say(t),300)}
+function finish(){
+ S.done[L.id]=3;save();
+ A.innerHTML=`<div class="done"><div style="font-size:90px">🎉</div><h2>أحسنت!</h2><div class="stars"><span class="g">★★★</span></div><p style="color:var(--mu)">أنهيت درس ${DB[L.id].t}<br>+${DB[L.id].w.length*2} XP</p></div><div class="foot"><button class="nx" onclick="home()">Continue</button></div>`}
+home();
+</script></body></html>

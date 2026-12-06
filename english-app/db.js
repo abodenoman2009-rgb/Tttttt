@@ -12,6 +12,7 @@ const state = {
     lesson_attempts: 0,
     video_clips: 0,
     video_lines: 0,
+    password_resets: 0,
   },
   users: [],
   topics: [],
@@ -23,6 +24,7 @@ const state = {
   lesson_attempts: [],
   video_clips: [],
   video_lines: [],
+  password_resets: [],
   lastChanges: 0,
 };
 
@@ -35,7 +37,7 @@ function sortByOrdId(a, b) {
 }
 
 const tableColumns = {
-  users: ['id', 'email', 'password_hash', 'name', 'xp', 'streak', 'last_active', 'created_at', 'level', 'daily_goal', 'role'],
+  users: ['id', 'email', 'password_hash', 'name', 'xp', 'streak', 'last_active', 'created_at', 'level', 'daily_goal', 'role', 'voice_gender', 'voice_speed', 'voice_accent', 'google_id', 'auth_provider'],
   words: ['id', 'topic_id', 'en', 'ar', 'def_ar', 'emoji', 'sent_en', 'sent_ar', 'ord', 'audio_url'],
   topics: ['id', 'key', 'title', 'emoji', 'level', 'ord', 'objective', 'is_published'],
 };
@@ -75,8 +77,8 @@ const db = {
       }
 
       if (sql.startsWith('INSERT INTO users(')) {
-        const [email, password_hash, name, level, daily_goal] = args;
-        if (state.users.some(u => u.email === email)) {
+        const [email, password_hash, name, level, daily_goal, google_id, auth_provider] = args;
+        if (state.users.some(u => u.email === email || (google_id && u.google_id === google_id))) {
           const err = new Error('UNIQUE constraint failed: users.email');
           err.code = 'SQLITE_CONSTRAINT_UNIQUE';
           throw err;
@@ -85,7 +87,7 @@ const db = {
         state.users.push({
           id,
           email,
-          password_hash,
+          password_hash: password_hash || null,
           name,
           xp: 0,
           streak: 0,
@@ -94,18 +96,64 @@ const db = {
           level: level || 'A1',
           daily_goal: daily_goal ?? 10,
           role: 'user',
+          voice_gender: 'female',
+          voice_speed: 1.0,
+          voice_accent: 'en-US',
+          google_id: google_id || null,
+          auth_provider: auth_provider || 'local',
         });
         state.lastChanges = 1;
         return { changes: 1, lastInsertRowid: id };
       }
 
+      if (sql.startsWith('UPDATE users SET google_id=')) {
+        const [google_id, auth_provider, name, id] = args;
+        const user = state.users.find(u => u.id === id);
+        if (!user) return { changes: 0 };
+        if (google_id) user.google_id = google_id;
+        if (auth_provider) user.auth_provider = auth_provider;
+        if ((!user.name || !user.name.trim()) && name) user.name = name;
+        state.lastChanges = 1;
+        return { changes: 1 };
+      }
+
+      if (sql === 'UPDATE users SET password_hash=? WHERE id=?') {
+        const [password_hash, id] = args;
+        const user = state.users.find(u => u.id === id);
+        if (!user) return { changes: 0 };
+        user.password_hash = password_hash;
+        if (user.auth_provider === 'google') user.auth_provider = 'both';
+        state.lastChanges = 1;
+        return { changes: 1 };
+      }
+
+      if (sql.startsWith('INSERT INTO password_resets(')) {
+        const [user_id, token_hash, expires_at] = args;
+        const id = ++state.seq.password_resets;
+        state.password_resets.push({ id, user_id, token_hash, expires_at, used_at: null, created_at: nowSql() });
+        state.lastChanges = 1;
+        return { changes: 1, lastInsertRowid: id };
+      }
+
+      if (sql === 'UPDATE password_resets SET used_at=CURRENT_TIMESTAMP WHERE id=?') {
+        const [id] = args;
+        const rec = state.password_resets.find(r => r.id === id);
+        if (!rec) return { changes: 0 };
+        rec.used_at = nowSql();
+        state.lastChanges = 1;
+        return { changes: 1 };
+      }
+
       if (sql.startsWith('UPDATE users SET level=COALESCE(?,level)')) {
-        const [level, dailyGoal, name, id] = args;
+        const [level, dailyGoal, name, voiceGender, voiceSpeed, voiceAccent, id] = args.length >= 7 ? args : [args[0], args[1], args[2], null, null, null, args[3]];
         const user = state.users.find(u => u.id === id);
         if (!user) return { changes: 0 };
         if (level !== null && level !== undefined) user.level = level;
         if (dailyGoal !== null && dailyGoal !== undefined) user.daily_goal = dailyGoal;
         if (name !== null && name !== undefined) user.name = name;
+        if (voiceGender !== null && voiceGender !== undefined) user.voice_gender = voiceGender;
+        if (voiceSpeed !== null && voiceSpeed !== undefined) user.voice_speed = voiceSpeed;
+        if (voiceAccent !== null && voiceAccent !== undefined) user.voice_accent = voiceAccent;
         state.lastChanges = 1;
         return { changes: 1 };
       }
@@ -295,6 +343,10 @@ const db = {
         return state.topics.filter(t => t.is_published === 1).sort(sortByOrdId).map(({ key, title, level, emoji, objective }) => ({ key, title, level, emoji, objective }));
       }
 
+      if (sql === 'SELECT topic_id,id,en,ar,def_ar,emoji,sent_en,sent_ar,audio_url FROM words ORDER BY ord,id') {
+        return [...state.words].sort(sortByOrdId).map(({ topic_id, id, en, ar, def_ar, emoji, sent_en, sent_ar, audio_url }) => ({ topic_id, id, en, ar, def_ar, emoji, sent_en, sent_ar, audio_url }));
+      }
+
       if (sql === 'SELECT id,en,ar,def_ar,emoji,sent_en,sent_ar,audio_url FROM words WHERE topic_id=? ORDER BY ord,id') {
         const [topicId] = args;
         return state.words.filter(w => w.topic_id === topicId).sort(sortByOrdId).map(({ id, en, ar, def_ar, emoji, sent_en, sent_ar, audio_url }) => ({ id, en, ar, def_ar, emoji, sent_en, sent_ar, audio_url }));
@@ -307,6 +359,18 @@ const db = {
           .map(p => {
             const t = state.topics.find(x => x.id === p.topic_id);
             return t ? { key: t.key, stars: p.stars } : null;
+          })
+          .filter(Boolean);
+      }
+
+      if (sql === 'SELECT w.en,w.ar,w.def_ar,w.emoji,w.sent_en,w.sent_ar FROM saved_words sw JOIN words w ON w.id=sw.word_id WHERE sw.user_id=? ORDER BY sw.created_at DESC') {
+        const [uid] = args;
+        return state.saved_words
+          .filter(s => s.user_id === uid)
+          .sort((a, b) => b.created_at.localeCompare(a.created_at))
+          .map(s => {
+            const w = state.words.find(x => x.id === s.word_id);
+            return w ? { en: w.en, ar: w.ar, def_ar: w.def_ar, emoji: w.emoji, sent_en: w.sent_en, sent_ar: w.sent_ar } : null;
           })
           .filter(Boolean);
       }
@@ -397,16 +461,57 @@ const db = {
         return state.users.some(u => u.id === id) ? { '1': 1 } : undefined;
       }
 
+      if (sql === 'SELECT id,password_hash,auth_provider FROM users WHERE email=?') {
+        const [email] = args;
+        const u = state.users.find(x => x.email === email);
+        return u ? { id: u.id, password_hash: u.password_hash, auth_provider: u.auth_provider || 'local' } : undefined;
+      }
+
       if (sql === 'SELECT id,password_hash FROM users WHERE email=?') {
         const [email] = args;
         const u = state.users.find(x => x.email === email);
         return u ? { id: u.id, password_hash: u.password_hash } : undefined;
       }
 
+      if (sql === 'SELECT id,email,name,password_hash,google_id,auth_provider FROM users WHERE google_id=?') {
+        const [gid] = args;
+        const u = state.users.find(x => x.google_id === gid);
+        return u ? { id: u.id, email: u.email, name: u.name, password_hash: u.password_hash, google_id: u.google_id, auth_provider: u.auth_provider || 'local' } : undefined;
+      }
+
+      if (sql === 'SELECT id,email,name,password_hash,google_id,auth_provider FROM users WHERE email=?') {
+        const [email] = args;
+        const u = state.users.find(x => x.email === email);
+        return u ? { id: u.id, email: u.email, name: u.name, password_hash: u.password_hash, google_id: u.google_id, auth_provider: u.auth_provider || 'local' } : undefined;
+      }
+
+      if (sql === 'SELECT id,user_id,expires_at,used_at FROM password_resets WHERE token_hash=?') {
+        const [tokenHash] = args;
+        const r = state.password_resets.find(x => x.token_hash === tokenHash);
+        return r ? { id: r.id, user_id: r.user_id, expires_at: r.expires_at, used_at: r.used_at } : undefined;
+      }
+
       if (sql === 'SELECT level FROM users WHERE id=?') {
         const [id] = args;
         const u = state.users.find(x => x.id === id);
         return u ? { level: u.level } : undefined;
+      }
+
+      if (sql === 'SELECT name,xp,streak,last_active,level,daily_goal,role,voice_gender,voice_speed,voice_accent FROM users WHERE id=?') {
+        const [id] = args;
+        const u = state.users.find(x => x.id === id);
+        return u ? {
+          name: u.name,
+          xp: u.xp,
+          streak: u.streak,
+          last_active: u.last_active,
+          level: u.level,
+          daily_goal: u.daily_goal,
+          role: u.role,
+          voice_gender: u.voice_gender || 'female',
+          voice_speed: u.voice_speed ?? 1.0,
+          voice_accent: u.voice_accent || 'en-US',
+        } : undefined;
       }
 
       if (sql === 'SELECT name,xp,streak,last_active,level,daily_goal,role FROM users WHERE id=?') {

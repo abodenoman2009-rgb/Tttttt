@@ -11,5 +11,9 @@
     "build": "node --check english-app/server.js && node --check english-app/db.js",
     "lint": "node --check english-app/server.js && node --check english-app/db.js",
     "test": "npm test --workspace=english-app"
+  },
+  "dependencies": {
+    "@google/genai": "^3.7.0",
+    "msedge-tts": "^2.1.1"
   }
 }

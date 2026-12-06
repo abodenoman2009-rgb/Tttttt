@@ -5,6 +5,7 @@ const jwt = require('jsonwebtoken');
 const path = require('path');
 const fs = require('fs');
 const crypto = require('crypto');
+const { synthesizeSpeech } = require('./tts');
 
 const app = express();
 const PORT = Number(process.env.PORT) || 3000;
@@ -29,6 +30,11 @@ function addColumn(table, column, declaration) {
 addColumn('users', 'level', "TEXT NOT NULL DEFAULT 'A1'");
 addColumn('users', 'daily_goal', 'INTEGER NOT NULL DEFAULT 10');
 addColumn('users', 'role', "TEXT NOT NULL DEFAULT 'user'");
+addColumn('users', 'voice_gender', "TEXT NOT NULL DEFAULT 'female'");
+addColumn('users', 'voice_speed', 'REAL NOT NULL DEFAULT 1.0');
+addColumn('users', 'voice_accent', "TEXT NOT NULL DEFAULT 'en-US'");
+addColumn('users', 'google_id', 'TEXT');
+addColumn('users', 'auth_provider', "TEXT NOT NULL DEFAULT 'local'");
 addColumn('words', 'audio_url', 'TEXT');
 addColumn('topics', 'objective', 'TEXT');
 addColumn('topics', 'is_published', 'INTEGER NOT NULL DEFAULT 1');
@@ -84,6 +90,14 @@ db.exec(`
     target_word TEXT
   );
   CREATE INDEX IF NOT EXISTS idx_video_lines_clip ON video_lines(clip_id, line_order);
+  CREATE TABLE IF NOT EXISTS password_resets (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    token_hash TEXT UNIQUE NOT NULL,
+    expires_at TEXT NOT NULL,
+    used_at TEXT,
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+  );
 `);
 
 function addTopic(topic, order) {
@@ -101,6 +115,131 @@ const insertMissing = db.transaction(() => {
   }
 });
 insertMissing();
+
+function loadFirebaseWebConfig() {
+  const candidates = [
+    path.join(__dirname, '..', 'firebase-applet-config.json'),
+    path.join(__dirname, 'firebase-applet-config.json'),
+  ];
+  for (const filePath of candidates) {
+    if (fs.existsSync(filePath)) {
+      try {
+        const parsed = JSON.parse(fs.readFileSync(filePath, 'utf8'));
+        if (parsed && parsed.projectId && parsed.apiKey && parsed.authDomain) return parsed;
+      } catch (_) {}
+    }
+  }
+  if (process.env.FIREBASE_PROJECT_ID && process.env.FIREBASE_API_KEY && process.env.FIREBASE_AUTH_DOMAIN) {
+    return {
+      projectId: process.env.FIREBASE_PROJECT_ID,
+      apiKey: process.env.FIREBASE_API_KEY,
+      authDomain: process.env.FIREBASE_AUTH_DOMAIN,
+      appId: process.env.FIREBASE_APP_ID || '',
+    };
+  }
+  return null;
+}
+const FIREBASE_CONFIG = loadFirebaseWebConfig();
+const GOOGLE_CERTS_URL = (process.env.NODE_ENV === 'test' && process.env.TEST_GOOGLE_CERTS_URL)
+  ? process.env.TEST_GOOGLE_CERTS_URL
+  : 'https://www.googleapis.com/robot/v1/metadata/x509/securetoken@system.gserviceaccount.com';
+let googleCertCache = { certs: null, expiresAt: 0 };
+
+async function fetchGooglePublicCerts(forceRefresh = false) {
+  const now = Date.now();
+  if (!forceRefresh && googleCertCache.certs && now < googleCertCache.expiresAt) {
+    return googleCertCache.certs;
+  }
+  const res = await fetch(GOOGLE_CERTS_URL);
+  if (!res.ok) throw new Error('Failed to fetch Google verification certificates');
+  const certs = await res.json();
+  const cc = res.headers.get('cache-control') || '';
+  const maxAgeMatch = /max-age=(\d+)/i.exec(cc);
+  const ttlMs = maxAgeMatch ? Number(maxAgeMatch[1]) * 1000 : 3600 * 1000;
+  googleCertCache = { certs, expiresAt: now + Math.max(60000, ttlMs) };
+  return certs;
+}
+
+async function verifyFirebaseIdToken(idToken) {
+  if (!FIREBASE_CONFIG?.projectId) {
+    const err = new Error('تسجيل الدخول عبر Google غير مفعّل حاليًا.');
+    err.status = 503;
+    throw err;
+  }
+  if (typeof idToken !== 'string' || idToken.split('.').length !== 3 || idToken.length > 8192) {
+    const err = new Error('رمز المصادقة غير صالح.');
+    err.status = 401;
+    throw err;
+  }
+  const decoded = jwt.decode(idToken, { complete: true });
+  const kid = decoded?.header?.kid;
+  if (decoded?.header?.alg !== 'RS256' || typeof kid !== 'string' || !kid) {
+    const err = new Error('توقيع رمز Google غير صالح.');
+    err.status = 401;
+    throw err;
+  }
+  let certs = await fetchGooglePublicCerts(false);
+  if (!certs[kid]) certs = await fetchGooglePublicCerts(true);
+  const cert = certs[kid];
+  if (!cert) {
+    const err = new Error('تعذر التحقق من شهادة Google.');
+    err.status = 401;
+    throw err;
+  }
+  let payload;
+  try {
+    payload = jwt.verify(idToken, cert, {
+      algorithms: ['RS256'],
+      audience: FIREBASE_CONFIG.projectId,
+      issuer: `https://securetoken.google.com/${FIREBASE_CONFIG.projectId}`,
+    });
+  } catch (_) {
+    const err = new Error('انتهت صلاحية جلسة Google أو الرمز غير صالح.');
+    err.status = 401;
+    throw err;
+  }
+  const email = typeof payload?.email === 'string' ? payload.email.trim().toLowerCase() : '';
+  const sub = typeof payload?.sub === 'string' ? payload.sub.trim() : '';
+  if (!sub || sub.length > 128 || !/^\S+@\S+\.\S+$/.test(email) || payload.email_verified === false) {
+    const err = new Error('حساب Google لا يحتوي على بريد إلكتروني موثق.');
+    err.status = 401;
+    throw err;
+  }
+  return {
+    googleId: sub,
+    email,
+    name: typeof payload.name === 'string' ? payload.name.trim().slice(0, 80) : '',
+  };
+}
+
+async function dispatchPasswordResetEmail(email, name, rawToken, origin) {
+  const baseUrl = (process.env.APP_URL || origin || '').replace(/\/$/, '');
+  const resetUrl = `${baseUrl}/?reset_token=${encodeURIComponent(rawToken)}`;
+  if (process.env.NODE_ENV === 'test' && process.env.TEST_MAIL_DIR) {
+    fs.writeFileSync(
+      path.join(process.env.TEST_MAIL_DIR, `reset-${Date.now()}-${crypto.randomBytes(4).toString('hex')}.json`),
+      JSON.stringify({ email, resetUrl, rawToken })
+    );
+    return true;
+  }
+  if (process.env.RESEND_API_KEY && process.env.SMTP_FROM) {
+    const resp = await fetch('https://api.resend.com/emails', {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${process.env.RESEND_API_KEY}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        from: process.env.SMTP_FROM,
+        to: [email],
+        subject: 'إعادة تعيين كلمة المرور - Learn English',
+        html: `<p>مرحباً ${name || ''},</p><p>اضغط على الرابط التالي لإعادة تعيين كلمة المرور (صالح لمدة 15 دقيقة):</p><p><a href="${resetUrl}">${resetUrl}</a></p>`,
+      }),
+    });
+    return resp.ok;
+  }
+  return false;
+}
 
 app.disable('x-powered-by');
 app.use((req, res, next) => {
@@ -145,61 +284,200 @@ function validateWords(words) {
 const tokenFor = id => jwt.sign({ uid: id }, SECRET, { expiresIn: '30d' });
 
 app.get('/api/health', (req, res) => res.json({ ok: true, database: 'in-memory', timestamp: new Date().toISOString() }));
-app.post('/api/register', rateLimit(10, 15 * 60 * 1000), wrap((req, res) => {
-  const { email, password, name, level, dailyGoal } = req.body || {};
+app.get('/api/auth/config', (req, res) => {
+  const enabled = Boolean(FIREBASE_CONFIG?.apiKey && FIREBASE_CONFIG?.authDomain && FIREBASE_CONFIG?.projectId);
+  res.json({
+    googleEnabled: enabled,
+    firebase: enabled ? {
+      apiKey: FIREBASE_CONFIG.apiKey,
+      authDomain: FIREBASE_CONFIG.authDomain,
+      projectId: FIREBASE_CONFIG.projectId,
+      appId: FIREBASE_CONFIG.appId || '',
+    } : null,
+  });
+});
+app.post('/api/register', rateLimit(20, 15 * 60 * 1000), wrap((req, res) => {
+  const { email, password, confirmPassword, name, level, dailyGoal } = req.body || {};
   const normalized = typeof email === 'string' ? email.trim().toLowerCase() : '';
-  if (!/^\S+@\S+\.\S+$/.test(normalized) || typeof password !== 'string' || password.length < 8 || password.length > 200) return res.status(400).json({ error: 'أدخل بريدًا صحيحًا وكلمة مرور من 8 أحرف على الأقل.' });
+  if (!normalized || !/^\S+@\S+\.\S+$/.test(normalized)) return res.status(400).json({ error: 'يرجى إدخال بريد إلكتروني صحيح.' });
+  if (typeof password !== 'string' || password.length < 8 || password.length > 200) return res.status(400).json({ error: 'يجب أن تتكون كلمة المرور من 8 أحرف على الأقل.' });
+  if (confirmPassword !== undefined && confirmPassword !== password) return res.status(400).json({ error: 'كلمتا المرور غير متطابقتين.' });
   if (level && !validLevel(level)) return res.status(400).json({ error: 'المستوى غير صالح.' });
   const goal = [5, 10, 15].includes(Number(dailyGoal)) ? Number(dailyGoal) : 10;
+  const cleanName = typeof name === 'string' ? name.trim().slice(0, 80) : '';
   try {
-    const result = db.prepare('INSERT INTO users(email,password_hash,name,level,daily_goal) VALUES(?,?,?,?,?)').run(normalized, bcrypt.hashSync(password, 12), String(name || normalized.split('@')[0]).slice(0, 80), level || 'A1', goal);
+    const result = db.prepare('INSERT INTO users(email,password_hash,name,level,daily_goal,google_id,auth_provider) VALUES(?,?,?,?,?,?,?)')
+      .run(normalized, bcrypt.hashSync(password, 12), cleanName || normalized.split('@')[0], level || 'A1', goal, null, 'local');
     res.status(201).json({ token: tokenFor(result.lastInsertRowid) });
   } catch (error) {
-    if (error.code === 'SQLITE_CONSTRAINT_UNIQUE') return res.status(409).json({ error: 'البريد مسجّل مسبقًا.' });
+    if (error.code === 'SQLITE_CONSTRAINT_UNIQUE') return res.status(409).json({ error: 'البريد الإلكتروني مسجّل مسبقًا.' });
     throw error;
   }
 }));
-app.post('/api/login', rateLimit(10, 15 * 15 * 1000), wrap((req, res) => {
+app.post('/api/login', rateLimit(20, 15 * 60 * 1000), wrap((req, res) => {
   const email = typeof req.body?.email === 'string' ? req.body.email.trim().toLowerCase() : '';
   const password = typeof req.body?.password === 'string' ? req.body.password : '';
-  const user = db.prepare('SELECT id,password_hash FROM users WHERE email=?').get(email);
-  if (!user || !bcrypt.compareSync(password, user.password_hash)) return res.status(401).json({ error: 'بيانات الدخول غير صحيحة.' });
+  if (!email || !password) return res.status(400).json({ error: 'يرجى إدخال البريد الإلكتروني وكلمة المرور.' });
+  if (!/^\S+@\S+\.\S+$/.test(email)) return res.status(400).json({ error: 'يرجى إدخال بريد إلكتروني صحيح.' });
+  const user = db.prepare('SELECT id,password_hash,auth_provider FROM users WHERE email=?').get(email);
+  if (!user) return res.status(401).json({ error: 'البريد الإلكتروني أو كلمة المرور غير صحيحة.' });
+  if (!user.password_hash) {
+    return res.status(401).json({ error: 'هذا الحساب مسجّل عبر Google. استخدم زر "تسجيل الدخول بحساب Google" أو أعد تعيين كلمة المرور.' });
+  }
+  if (!bcrypt.compareSync(password, user.password_hash)) return res.status(401).json({ error: 'البريد الإلكتروني أو كلمة المرور غير صحيحة.' });
   res.json({ token: tokenFor(user.id) });
+}));
+app.post('/api/auth/google', rateLimit(20, 15 * 60 * 1000), wrap(async (req, res) => {
+  const idToken = req.body?.idToken;
+  const verified = await verifyFirebaseIdToken(idToken);
+  const displayName = verified.name || verified.email.split('@')[0];
+
+  let user = db.prepare('SELECT id,email,name,password_hash,google_id,auth_provider FROM users WHERE google_id=?').get(verified.googleId);
+  if (!user) {
+    user = db.prepare('SELECT id,email,name,password_hash,google_id,auth_provider FROM users WHERE email=?').get(verified.email);
+  }
+  if (user) {
+    if (user.google_id && user.google_id !== verified.googleId) {
+      return res.status(409).json({ error: 'هذا البريد مرتبط بحساب Google مختلف.' });
+    }
+    const nextProvider = user.password_hash ? 'both' : 'google';
+    db.prepare("UPDATE users SET google_id=?,auth_provider=?,name=COALESCE(NULLIF(name,''),?) WHERE id=?")
+      .run(verified.googleId, nextProvider, displayName, user.id);
+    return res.json({ token: tokenFor(user.id), isNew: false });
+  }
+
+  const created = db.prepare('INSERT INTO users(email,password_hash,name,level,daily_goal,google_id,auth_provider) VALUES(?,?,?,?,?,?,?)')
+    .run(verified.email, null, displayName, 'A1', 10, verified.googleId, 'google');
+  res.json({ token: tokenFor(created.lastInsertRowid), isNew: true });
+}));
+app.post('/api/forgot-password', rateLimit(8, 15 * 60 * 1000), wrap(async (req, res) => {
+  const email = typeof req.body?.email === 'string' ? req.body.email.trim().toLowerCase() : '';
+  if (!/^\S+@\S+\.\S+$/.test(email)) return res.status(400).json({ error: 'يرجى إدخال بريد إلكتروني صحيح.' });
+  const user = db.prepare('SELECT id,email,name,password_hash,google_id,auth_provider FROM users WHERE email=?').get(email);
+  if (user) {
+    const rawToken = crypto.randomBytes(32).toString('hex');
+    const tokenHash = crypto.createHash('sha256').update(rawToken).digest('hex');
+    const expiresAt = new Date(Date.now() + 15 * 60 * 1000).toISOString().replace('T', ' ').slice(0, 19);
+    db.prepare('INSERT INTO password_resets(user_id,token_hash,expires_at) VALUES(?,?,?)').run(user.id, tokenHash, expiresAt);
+    const origin = `${req.protocol}://${req.get('host')}`;
+    await dispatchPasswordResetEmail(user.email, user.name, rawToken, origin).catch(() => false);
+  }
+  res.json({ ok: true, message: 'إذا كان البريد الإلكتروني مسجلاً لدينا، ستصلك رسالة لإعادة تعيين كلمة المرور خلال دقائق.' });
+}));
+app.post('/api/reset-password', rateLimit(10, 15 * 60 * 1000), wrap((req, res) => {
+  const token = typeof req.body?.token === 'string' ? req.body.token.trim() : '';
+  const password = typeof req.body?.password === 'string' ? req.body.password : '';
+  const confirmPassword = req.body?.confirmPassword;
+  if (!/^[a-f0-9]{64}$/i.test(token)) return res.status(400).json({ error: 'رابط إعادة التعيين غير صالح.' });
+  if (password.length < 8 || password.length > 200) return res.status(400).json({ error: 'يجب أن تتكون كلمة المرور من 8 أحرف على الأقل.' });
+  if (confirmPassword !== undefined && confirmPassword !== password) return res.status(400).json({ error: 'كلمتا المرور غير متطابقتين.' });
+
+  const tokenHash = crypto.createHash('sha256').update(token).digest('hex');
+  const rec = db.prepare('SELECT id,user_id,expires_at,used_at FROM password_resets WHERE token_hash=?').get(tokenHash);
+  const nowSql = new Date().toISOString().replace('T', ' ').slice(0, 19);
+  if (!rec || rec.used_at || rec.expires_at <= nowSql) {
+    return res.status(400).json({ error: 'رابط إعادة التعيين غير صالح أو منتهي الصلاحية.' });
+  }
+  db.prepare('UPDATE users SET password_hash=? WHERE id=?').run(bcrypt.hashSync(password, 12), rec.user_id);
+  db.prepare('UPDATE password_resets SET used_at=CURRENT_TIMESTAMP WHERE id=?').run(rec.id);
+  res.json({ ok: true, message: 'تم تحديث كلمة المرور بنجاح. يمكنك تسجيل الدخول الآن.' });
 }));
 app.post('/api/logout', auth, (req, res) => res.json({ ok: true })); // JWT is stateless; the client discards it.
 
 app.get('/api/course', auth, wrap((req, res) => {
   const user = db.prepare('SELECT level FROM users WHERE id=?').get(req.uid);
-  const levelIndex = LEVELS.indexOf(user.level || 'A1');
   const topics = {};
   const rows = db.prepare('SELECT * FROM topics WHERE is_published=1 ORDER BY ord,id').all();
-  for (const topic of rows) {
-    if (LEVELS.indexOf(topic.level) > levelIndex) continue;
-    topics[topic.key] = { id: topic.id, t: topic.title, e: topic.emoji, level: topic.level, objective: topic.objective || '', w: db.prepare('SELECT id,en,ar,def_ar,emoji,sent_en,sent_ar,audio_url FROM words WHERE topic_id=? ORDER BY ord,id').all(topic.id).map(w => [w.en,w.ar,w.def_ar,w.emoji,w.sent_en,w.sent_ar,w.audio_url,w.id]) };
+  rows.sort((a, b) => (LEVELS.indexOf(a.level) - LEVELS.indexOf(b.level)) || (a.ord - b.ord) || (a.id - b.id));
+  const wordsByTopic = new Map();
+  for (const w of db.prepare('SELECT topic_id,id,en,ar,def_ar,emoji,sent_en,sent_ar,audio_url FROM words ORDER BY ord,id').all()) {
+    let arr = wordsByTopic.get(w.topic_id);
+    if (!arr) { arr = []; wordsByTopic.set(w.topic_id, arr); }
+    arr.push([w.en, w.ar, w.def_ar, w.emoji, w.sent_en, w.sent_ar, w.audio_url, w.id]);
   }
-  const keys = Object.keys(topics);
-  const dailyKey = keys.length ? keys[Math.floor(Date.now() / DAY_MS) % keys.length] : '';
+  const byLevel = { A1: [], A2: [], B1: [], B2: [], C1: [], C2: [] };
+  for (const topic of rows) {
+    const w = wordsByTopic.get(topic.id) || [];
+    topics[topic.key] = { id: topic.id, t: topic.title, e: topic.emoji, level: topic.level, objective: topic.objective || '', w };
+    if (byLevel[topic.level]) byLevel[topic.level].push(topic.key);
+  }
+  const daySlot = Math.floor(Date.now() / DAY_MS);
+  const dailyByLevel = {};
+  for (const lv of LEVELS) {
+    const arr = byLevel[lv];
+    dailyByLevel[lv] = arr.length ? arr[daySlot % arr.length] : '';
+  }
+  const activeLv = user?.level || 'A1';
+  const dailyKey = dailyByLevel[activeLv] || Object.keys(topics)[0] || '';
   const due = db.prepare("SELECT COUNT(*) AS n FROM user_word_reviews WHERE user_id=? AND due_at<=datetime('now')").get(req.uid).n;
-  res.json({ topics, today: dailyKey, level: user.level || 'A1', dueReviews: due });
+  res.json({ topics, today: dailyKey, dailyByLevel, level: activeLv, dueReviews: due });
 }));
 app.get('/api/me', auth, wrap((req, res) => {
-  const user = db.prepare('SELECT name,xp,streak,last_active,level,daily_goal,role FROM users WHERE id=?').get(req.uid);
+  const user = db.prepare('SELECT name,xp,streak,last_active,level,daily_goal,role,voice_gender,voice_speed,voice_accent FROM users WHERE id=?').get(req.uid);
   const y = new Date(Date.now() - DAY_MS).toISOString().slice(0, 10);
   const streak = user.last_active === today() || user.last_active === y ? user.streak : 0;
   const done = {};
   db.prepare('SELECT t.key,p.stars FROM progress p JOIN topics t ON t.id=p.topic_id WHERE p.user_id=?').all(req.uid).forEach(row => done[row.key] = row.stars);
-  const saved = db.prepare('SELECT w.en,w.ar FROM saved_words sw JOIN words w ON w.id=sw.word_id WHERE sw.user_id=? ORDER BY sw.created_at DESC').all(req.uid).map(row => [row.en,row.ar]);
+  const savedRows = db.prepare('SELECT w.en,w.ar,w.def_ar,w.emoji,w.sent_en,w.sent_ar FROM saved_words sw JOIN words w ON w.id=sw.word_id WHERE sw.user_id=? ORDER BY sw.created_at DESC').all(req.uid);
+  const saved = savedRows.map(row => [row.en, row.ar]);
   const review = db.prepare('SELECT COUNT(*) AS n FROM user_word_reviews WHERE user_id=? AND due_at<=datetime(\'now\')').get(req.uid).n;
-  res.json({ name:user.name,xp:user.xp,streak,done,saved,level:user.level,dailyGoal:user.daily_goal,role:user.role,dueReviews:review });
+  res.json({
+    name: user.name,
+    xp: user.xp,
+    streak,
+    done,
+    saved,
+    savedDetails: savedRows,
+    level: user.level,
+    dailyGoal: user.daily_goal,
+    role: user.role,
+    dueReviews: review,
+    voiceGender: user.voice_gender === 'male' ? 'male' : 'female',
+    voiceSpeed: Number(user.voice_speed) || 1.0,
+    voiceAccent: user.voice_accent === 'en-GB' ? 'en-GB' : 'en-US',
+  });
 }));
 app.patch('/api/me', auth, wrap((req, res) => {
-  const { level, dailyGoal, name } = req.body || {};
+  const { level, dailyGoal, name, voiceGender, voiceSpeed, voiceAccent } = req.body || {};
   if (level !== undefined && !validLevel(level)) return res.status(400).json({ error: 'المستوى غير صالح.' });
   if (dailyGoal !== undefined && ![5,10,15].includes(Number(dailyGoal))) return res.status(400).json({ error: 'الهدف اليومي يجب أن يكون 5 أو 10 أو 15 دقيقة.' });
   if (name !== undefined && (typeof name !== 'string' || !name.trim() || name.length > 80)) return res.status(400).json({ error: 'الاسم غير صالح.' });
-  db.prepare('UPDATE users SET level=COALESCE(?,level),daily_goal=COALESCE(?,daily_goal),name=COALESCE(?,name) WHERE id=?').run(level || null, dailyGoal === undefined ? null : Number(dailyGoal), name === undefined ? null : name.trim(), req.uid);
+  if (voiceGender !== undefined && !['female', 'male'].includes(voiceGender)) return res.status(400).json({ error: 'اختيار الصوت يجب أن يكون female أو male.' });
+  if (voiceAccent !== undefined && !['en-US', 'en-GB'].includes(voiceAccent)) return res.status(400).json({ error: 'اختيار اللهجة غير صالح.' });
+  let speedVal = null;
+  if (voiceSpeed !== undefined) {
+    const num = Number(voiceSpeed);
+    if (!Number.isFinite(num) || num < 0.5 || num > 1.5) return res.status(400).json({ error: 'سرعة النطق يجب أن تكون بين 0.5 و 1.5.' });
+    speedVal = Math.round(num * 100) / 100;
+  }
+  db.prepare('UPDATE users SET level=COALESCE(?,level),daily_goal=COALESCE(?,daily_goal),name=COALESCE(?,name),voice_gender=COALESCE(?,voice_gender),voice_speed=COALESCE(?,voice_speed),voice_accent=COALESCE(?,voice_accent) WHERE id=?')
+    .run(level || null, dailyGoal === undefined ? null : Number(dailyGoal), name === undefined ? null : name.trim(), voiceGender || null, speedVal, voiceAccent || null, req.uid);
   res.json({ ok: true });
 }));
+async function handleTts(req, res) {
+  const src = req.method === 'POST' ? (req.body || {}) : (req.query || {});
+  const text = src.text;
+  const user = db.prepare('SELECT name,xp,streak,last_active,level,daily_goal,role,voice_gender,voice_speed,voice_accent FROM users WHERE id=?').get(req.uid);
+  const voice = src.voice || user?.voice_gender || 'female';
+  const accent = src.accent || user?.voice_accent || 'en-US';
+  const rate = src.rate !== undefined ? src.rate : (user?.voice_speed ?? 1.0);
+  const result = await synthesizeSpeech({ text, voice, accent, rate });
+  res.set({
+    'Content-Type': result.contentType,
+    'Cache-Control': 'public, max-age=86400',
+    'X-Voice-Name': result.voiceName,
+    'X-Audio-Cached': result.cached ? '1' : '0',
+  });
+  res.send(result.buffer);
+}
+app.get('/api/tts', auth, rateLimit(300, 60 * 1000), wrap(handleTts));
+app.post('/api/tts', auth, rateLimit(300, 60 * 1000), wrap(handleTts));
+const DIALOGUES = require('./dialogues');
+app.get('/api/dialogues', auth, (req, res) => {
+  const level = req.query.level;
+  if (level && validLevel(level)) return res.json({ dialogues: DIALOGUES[level] || [] });
+  res.json({ dialogues: DIALOGUES });
+});
 app.get('/api/stats', auth, wrap((req, res) => {
   const words = db.prepare('SELECT COUNT(DISTINCT word_id) AS n FROM user_word_reviews WHERE user_id=? AND mastery>=0.6').get(req.uid).n;
   const lessons = db.prepare('SELECT COUNT(*) AS n FROM lesson_attempts WHERE user_id=?').get(req.uid).n;
