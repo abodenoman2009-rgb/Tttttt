@@ -48,13 +48,14 @@ button{font:inherit;color:inherit;border:0;background:none;cursor:pointer}
 .wd.s{font-size:32px}
 .w{display:inline-block;margin:0 9px;white-space:nowrap}
 .l{display:inline-block;min-width:.5em;border-bottom:4px solid var(--dim);margin:0 2px;color:var(--dim);border-radius:2px}
+.l.sp{min-width:.34em;border-bottom-color:transparent;margin:0 1px}
 .l.t{color:var(--tx)}.l.cur{border-color:var(--bl)}
 .hide .l:not(.t){color:transparent}
 .ok .l{color:var(--ok);border-color:var(--ok)}
 .shake{animation:sh .25s}@keyframes sh{25%{transform:translateX(-8px)}75%{transform:translateX(8px)}}
 .hint{text-align:center;font-size:26px;color:var(--mu);margin-top:6px}
 .hint b{color:var(--bl)}
-.ghost{position:absolute;opacity:0;pointer-events:none;left:0;top:0;width:1px;height:1px}
+.ghost{position:absolute;opacity:0;pointer-events:none;left:0;top:0;width:2px;height:2px;font-size:16px;border:0;padding:0}
 .done{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;text-align:center;padding:20px}
 .done .stars{font-size:44px}
 .toast{position:fixed;bottom:90px;left:50%;transform:translateX(-50%);background:var(--card);padding:10px 18px;border-radius:20px;font-weight:700;z-index:20}
@@ -297,11 +298,24 @@ function speakLessonStep() {
   prefetchLessonStep(idx + 1);
 }
 
+let audioUnlocked = false;
+function unlockMobileAudio() {
+  if (audioUnlocked) return;
+  audioUnlocked = true;
+  try {
+    const a = new Audio('data:audio/wav;base64,UklGRigAAABXQVZFZm10IBIAAAABAAEARKwAAIhYAQACABAAAABkYXRhAgAAAAEA');
+    a.volume = 0;
+    const p = a.play();
+    if (p && typeof p.then === 'function') p.then(() => { a.pause(); }).catch(() => { audioUnlocked = false; });
+  } catch(e) { audioUnlocked = false; }
+}
+
 async function say(txt, slowOrOpts) {
   const clean = String(txt || '').trim();
   if (!clean) return false;
   const opts = currentVoiceOpts(slowOrOpts);
 
+  unlockMobileAudio();
   stopAudio();
   const id = ++audioReqId;
   try {
@@ -484,7 +498,7 @@ function start(k) {
 }
 
 function isSaved(x) { return S.saved.some(s => s[0].toLowerCase() === x[0].toLowerCase()); }
-function toggleSave() {
+function toggleSave(noRerender = false) {
   const x = L.steps[L.i].x;
   const on = !isSaved(x);
   if (on) {
@@ -495,6 +509,12 @@ function toggleSave() {
     if (S.savedDetails) S.savedDetails = S.savedDetails.filter(s => s.en.toLowerCase() !== x[0].toLowerCase());
   }
   api('/api/saved', { m:'POST', b:{ en:x[0], on } }).catch(() => {});
+  if (noRerender) {
+    if ($('#bm')) $('#bm').textContent = on ? '🔖' : '🏷️';
+    const cnt = A.querySelector('.hd span');
+    if (cnt) cnt.textContent = '📚 ' + S.saved.length;
+    return;
+  }
   render();
 }
 function go(d) {
@@ -556,15 +576,26 @@ function ansStep(idx) {
   render();
 }
 
-function normStr(v) { return String(v || '').replace(/[’‘]/g, "'").replace(/[-–]/g, ' '); }
+function normStr(v) { return String(v || '').replace(/[’‘]/g, "'").replace(/[–—]/g, '-'); }
 function typing(s) {
-  const x = s.x, t = s.t.trim(), tn = normStr(t).toLowerCase();
-  let pos = 0, fin = false;
+  const x = s.x, t = String(s.t || '').trim().replace(/\s+/g, ' ');
+  const chars = Array.from(t);
+  const expected = chars.map(c => normStr(c).toLowerCase());
   const words = t.split(' ');
+  const SENTINEL = '\u200B';
+  let pos = 0, fin = false, composing = false;
+
   const build = () => {
     let i = 0;
-    return words.map(w => `<span class="w">${[...w].map(c => { const k = i++; return `<span class="l ${k<pos?'t':''} ${k===pos?'cur':''}">${esc(c)}</span>`; }).join('')}</span>`).join(' ');
+    return words.map((w, wi) => {
+      const spaceHtml = wi > 0
+        ? (() => { const sk = i++; return `<span class="l sp ${sk<pos?'t':''} ${sk===pos?'cur':''}"> </span>`; })()
+        : '';
+      const wordHtml = `<span class="w">${Array.from(w).map(c => { const k = i++; return `<span class="l ${k<pos?'t':''} ${k===pos?'cur':''}">${esc(c)}</span>`; }).join('')}</span>`;
+      return spaceHtml + wordHtml;
+    }).join('');
   };
+
   A.innerHTML = header() + `<div class="stage">
     <div class="side l"><button data-speak="${esc(t)}" style="color:var(--bl)">🔊</button><button data-speak="${esc(t)}" data-slow="1" style="color:var(--bl)">🐢</button></div>
     <div class="side r"><button id="eye">${hidden?'🙈':'👁️'}</button>${s.sent?'':'<button id="bm">'+(isSaved(x)?'🔖':'🏷️')+'</button>'}</div>
@@ -572,32 +603,78 @@ function typing(s) {
     <div class="wd ${s.sent?'s':''} ${hidden?'hide':''}" id="wd" style="${s.sent?'margin-top:130px':''}">${build()}</div>
     <div class="ar" style="${s.sent?'font-size:26px;color:var(--mu);font-weight:500':''}">${esc(s.sent?x[5]:x[1])}</div>
     ${s.sent?'':`<div class="df"><span class="entg">EN</span><span>${esc(x[2])}</span></div>`}
-    <input class="ghost" id="inp" autocapitalize="off" autocomplete="off" autocorrect="off" spellcheck="false">
+    <input class="ghost" id="inp" type="text" inputmode="text" enterkeyhint="next" autocapitalize="none" autocomplete="off" autocorrect="off" spellcheck="false">
   </div>
   <div class="foot">${L.i?'<button class="bk" onclick="go(-1)">‹</button>':''}<button class="nx" id="nx" disabled onclick="go(1)">Next</button></div>`;
   renderModal();
+
   const inp = $('#inp'), wd = $('#wd');
-  inp.focus();
-  A.querySelector('.stage').onclick = e => { if (!e.target.closest('button')) inp.focus(); };
-  $('#eye').onclick = e => { e.stopPropagation(); hidden = !hidden; wd.classList.toggle('hide', hidden); $('#eye').textContent = hidden ? '🙈' : '👁️'; inp.focus(); };
-  if ($('#bm')) $('#bm').onclick = e => { e.stopPropagation(); toggleSave(); };
-  inp.oninput = () => {
-    if (fin) return;
-    const vn = normStr(inp.value).toLowerCase();
-    if (tn.startsWith(vn)) {
-      pos = inp.value.length;
-      wd.innerHTML = build();
-      if (pos === t.length) {
-        fin = true;
-        wd.classList.add('ok');
-        $('#nx').disabled = false;
-        setTimeout(() => { if (L && L.steps[L.i] === s) go(1); }, 900);
+  const resetSentinel = () => {
+    inp.value = SENTINEL;
+    try { inp.setSelectionRange(1, 1); } catch(e) {}
+  };
+  const focusInp = () => {
+    try { inp.focus({ preventScroll: true }); } catch(e) { inp.focus(); }
+    try { inp.setSelectionRange(inp.value.length, inp.value.length); } catch(e) {}
+  };
+  resetSentinel();
+  focusInp();
+
+  A.querySelector('.stage').onclick = e => { if (!e.target.closest('button')) focusInp(); };
+  $('#eye').onclick = e => { e.stopPropagation(); hidden = !hidden; wd.classList.toggle('hide', hidden); $('#eye').textContent = hidden ? '🙈' : '👁️'; focusInp(); };
+  if ($('#bm')) $('#bm').onclick = e => { e.stopPropagation(); toggleSave(true); focusInp(); };
+
+  const triggerShake = () => {
+    wd.classList.remove('shake');
+    void wd.offsetWidth;
+    wd.classList.add('shake');
+  };
+
+  const processInput = ev => {
+    if (fin) { resetSentinel(); return; }
+    const val = inp.value;
+    const isDelete = ev?.inputType?.startsWith('delete') || val.length === 0;
+    if (isDelete && val.length <= 1) {
+      if (pos > 0) {
+        pos--;
+        wd.innerHTML = build();
       }
-    } else {
-      inp.value = t.slice(0, pos);
-      wd.classList.remove('shake');
-      void wd.offsetWidth;
-      wd.classList.add('shake');
+      resetSentinel();
+      return;
+    }
+    const added = val.split(SENTINEL).join('');
+    resetSentinel();
+    if (!added) return;
+
+    let mismatch = false;
+    for (const rawCh of Array.from(added)) {
+      if (pos >= chars.length) break;
+      const got = normStr(rawCh).toLowerCase();
+      const want = expected[pos];
+      if (got === want || (want === '-' && got === ' ')) {
+        pos++;
+      } else {
+        mismatch = true;
+        break;
+      }
+    }
+    wd.innerHTML = build();
+    if (mismatch) triggerShake();
+    if (pos === chars.length) {
+      fin = true;
+      wd.classList.add('ok');
+      $('#nx').disabled = false;
+      setTimeout(() => { if (L && L.steps[L.i] === s) go(1); }, 900);
+    }
+  };
+
+  inp.oncompositionstart = () => { composing = true; };
+  inp.oncompositionend = ev => { composing = false; processInput(ev); };
+  inp.oninput = ev => { if (!composing) processInput(ev); };
+  inp.onkeydown = e => {
+    if (e.key === 'Enter' && fin) {
+      e.preventDefault();
+      go(1);
     }
   };
 }
@@ -606,7 +683,7 @@ function finish() {
   stopAudio();
   const score = L.qt ? Math.round((L.right / L.qt) * 100) : 100;
   S.done[L.id] = 3;
-  api('/api/lessons/' + L.id + '/complete', { m:'POST', b:{ score } }).then(r => { S.streak = r.streak; S.xp = r.xp; }).catch(() => {});
+  api('/api/lessons/' + encodeURIComponent(L.id) + '/complete', { m:'POST', b:{ score } }).then(r => { S.streak = r.streak; S.xp = r.xp; if (!L && tab === 'learn') home(); }).catch(() => {});
   for (const r of L.revs) api('/api/reviews/' + r.id, { m:'POST', b:{ correct:r.correct } }).catch(() => {});
   A.innerHTML = `<div class="done"><div style="font-size:90px">🎉</div><h2>أحسنت!</h2><div class="stars"><span class="g">★★★</span></div><p style="color:var(--mu)">أنهيت درس ${esc(DB[L.id].t)}<br>+${DB[L.id].w.length*2} XP</p></div><div class="foot"><button class="nx" onclick="home()">Continue</button></div>`;
 }
