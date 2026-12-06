@@ -258,10 +258,8 @@ async function fetchTtsUrl(txt, opts) {
   return obj;
 }
 
-async function say(txt, slowOrOpts) {
-  const clean = String(txt || '').trim();
-  if (!clean) return;
-  const opts = typeof slowOrOpts === 'object' && slowOrOpts !== null
+function currentVoiceOpts(slowOrOpts) {
+  return typeof slowOrOpts === 'object' && slowOrOpts !== null
     ? {
         voice: slowOrOpts.voice || S.voiceGender || 'female',
         accent: slowOrOpts.accent || S.voiceAccent || 'en-US',
@@ -272,12 +270,43 @@ async function say(txt, slowOrOpts) {
         accent: S.voiceAccent || 'en-US',
         rate: slowOrOpts ? 0.65 : (Number(S.voiceSpeed) || 1.0)
       };
+}
+
+function stepSpeechText(s) {
+  if (!s) return '';
+  if (s.k === 'type') return String(s.t || '').trim();
+  return String(s.x?.[0] || '').trim();
+}
+
+function prefetchLessonStep(idx) {
+  const nextStep = L?.steps?.[idx];
+  const txt = stepSpeechText(nextStep);
+  if (!txt) return;
+  fetchTtsUrl(txt, currentVoiceOpts()).catch(() => {});
+}
+
+function speakLessonStep() {
+  if (!L) return;
+  const idx = L.i;
+  if (L.spokenIdx === idx) return;
+  const s = L.steps[idx];
+  const txt = stepSpeechText(s);
+  if (!txt) return;
+  L.spokenIdx = idx;
+  say(txt);
+  prefetchLessonStep(idx + 1);
+}
+
+async function say(txt, slowOrOpts) {
+  const clean = String(txt || '').trim();
+  if (!clean) return false;
+  const opts = currentVoiceOpts(slowOrOpts);
 
   stopAudio();
   const id = ++audioReqId;
   try {
     const obj = await fetchTtsUrl(clean, opts);
-    if (audioReqId !== id) return;
+    if (audioReqId !== id) return false;
     await new Promise((resolve, reject) => {
       const a = new Audio(obj);
       activeAudio = a;
@@ -285,10 +314,11 @@ async function say(txt, slowOrOpts) {
       a.onerror = () => { if (activeAudio === a) activeAudio = null; reject(); };
       a.play().catch(reject);
     });
+    return audioReqId === id;
   } catch(e) {
-    if (audioReqId !== id) return;
-    try { await fallbackSpeech(clean, opts); }
-    catch(_) { toast('تعذر تشغيل الصوت الآن'); }
+    if (audioReqId !== id) return false;
+    try { await fallbackSpeech(clean, opts); return audioReqId === id; }
+    catch(_) { toast('تعذر تشغيل الصوت الآن'); return false; }
   }
 }
 
@@ -447,9 +477,10 @@ function start(k) {
   w.forEach(x => steps.push({ k:'type', x, t:x[0] }));
   w.slice(0, 2).forEach(x => { if (x[4]) steps.push({ k:'type', x, t:x[4], sent:1 }); });
   w.slice(0, 3).forEach((x, i) => steps.push({ k:'quiz', x, qn:i+1, qt:Math.min(3, w.length), opts:quizOpts(x), ans:-1 }));
-  L = { id:k, steps, i:0, right:0, qt:Math.min(3, w.length), revs:[] };
+  L = { id:k, steps, i:0, right:0, qt:Math.min(3, w.length), revs:[], spokenIdx:-1 };
   hidden = false; showEn = false;
   render();
+  speakLessonStep();
 }
 
 function isSaved(x) { return S.saved.some(s => s[0].toLowerCase() === x[0].toLowerCase()); }
@@ -466,7 +497,15 @@ function toggleSave() {
   api('/api/saved', { m:'POST', b:{ en:x[0], on } }).catch(() => {});
   render();
 }
-function go(d) { stopAudio(); L.i = Math.max(0, L.i + d); if (L.i >= L.steps.length) return finish(); showEn = false; render(); }
+function go(d) {
+  stopAudio();
+  L.i = Math.max(0, L.i + d);
+  if (L.i >= L.steps.length) return finish();
+  L.spokenIdx = -1;
+  showEn = false;
+  render();
+  speakLessonStep();
+}
 function header() {
   return `<div class="hd"><button class="ib" onclick="stopAudio();home()">‹</button><div class="bar"><div style="width:${L.i/L.steps.length*100}%"></div></div><span style="font-weight:700">📚 ${S.saved.length}</span><button class="ib" onclick="openVoiceModal()">⚙️</button></div>`;
 }
@@ -613,8 +652,8 @@ async function playShadow() {
   const items = topicsForLevel(lvl);
   const w = items[shadowState.lessonIdx]?.w[shadowState.wordIdx];
   if (!w) return;
-  await say(w[4] || w[0], { voice: shadowState.customGender || S.voiceGender || 'female' });
-  if (shadowState.autoAdvance && tab === 'shadow') setTimeout(() => { if (tab === 'shadow' && shadowState.autoAdvance) shStep(1); }, 600);
+  const finished = await say(w[4] || w[0], { voice: shadowState.customGender || S.voiceGender || 'female' });
+  if (finished && shadowState.autoAdvance && tab === 'shadow') setTimeout(() => { if (tab === 'shadow' && shadowState.autoAdvance) shStep(1); }, 600);
 }
 function shStep(d) {
   stopAudio();
@@ -626,6 +665,7 @@ function shStep(d) {
   else if (shadowState.wordIdx < 0) { shadowState.lessonIdx = (shadowState.lessonIdx - 1 + items.length) % items.length; shadowState.wordIdx = items[shadowState.lessonIdx].w.length - 1; }
   shadowState.recUrl = null;
   home();
+  playShadow();
 }
 async function startRec() {
   stopAudio();
@@ -648,16 +688,17 @@ async function startRec() {
 function stopRec() { if (shadowState.recorder && shadowState.recBusy) try { shadowState.recorder.stop(); } catch(e) {} }
 function playRec() { if (!shadowState.recUrl) return; stopAudio(); const a = new Audio(shadowState.recUrl); activeAudio = a; a.play().catch(() => {}); }
 
-function nextPracticeQ(items) {
+function nextPracticeQ(items, autoSpeak = false) {
   const pool = [];
   items.forEach(t => t.w.forEach(w => pool.push(w)));
   if (!pool.length) return;
   const w = pool[Math.floor(Math.random() * pool.length)];
   practiceState.q = { w, opts: quizOpts(w) };
   practiceState.answered = false; practiceState.selected = -1;
+  if (autoSpeak && w[0]) say(w[0]);
 }
 function buildPracticeHtml(items) {
-  if (!practiceState.q) nextPracticeQ(items);
+  if (!practiceState.q) nextPracticeQ(items, false);
   const q = practiceState.q;
   if (!q) return '<div class="soon">لا توجد أسئلة</div>';
   return `<div class="sv">
@@ -671,7 +712,7 @@ function buildPracticeHtml(items) {
     <div style="display:flex;flex-direction:column;gap:10px">
       ${q.opts.map((o, i) => `<button class="opt ${practiceState.answered?(o.ok?'good':i===practiceState.selected?'bad':''):''}" ${practiceState.answered?'disabled':''} onclick="ansPr(${i})">${esc(o.ar)}</button>`).join('')}
     </div>
-    ${practiceState.answered ? `<button class="pill" style="width:100%;justify-content:center;background:var(--bl);color:#fff;margin-top:12px;padding:14px" onclick="nextPracticeQ(topicsForLevel(lvl));home()">Next ›</button>` : ''}
+    ${practiceState.answered ? `<button class="pill" style="width:100%;justify-content:center;background:var(--bl);color:#fff;margin-top:12px;padding:14px" onclick="nextPracticeQ(topicsForLevel(lvl),true);home()">Next ›</button>` : ''}
   </div>`;
 }
 function ansPr(i) {

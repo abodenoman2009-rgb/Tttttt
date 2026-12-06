@@ -2,12 +2,15 @@
   "name": "learn-english-app-workspace",
   "version": "1.1.0",
   "private": true,
+  "engines": {
+    "node": ">=18"
+  },
   "workspaces": [
     "english-app"
   ],
   "scripts": {
     "dev": "npm run dev --workspace=english-app",
-    "start": "npm run start --workspace=english-app",
+    "start": "node english-app/server.js",
     "build": "node --check english-app/server.js && node --check english-app/db.js",
     "lint": "node --check english-app/server.js && node --check english-app/db.js",
     "test": "npm test --workspace=english-app"

@@ -1,0 +1,21 @@
+services:
+  - type: web
+    name: learn-english
+    runtime: node
+    plan: free
+    buildCommand: npm install
+    startCommand: node english-app/server.js
+    healthCheckPath: /api/health
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: JWT_SECRET
+        sync: false
+      - key: ADMIN_KEY
+        sync: false
+      - key: APP_URL
+        sync: false
+      - key: RESEND_API_KEY
+        sync: false
+      - key: SMTP_FROM
+        sync: false

@@ -150,7 +150,7 @@ async function fetchGooglePublicCerts(forceRefresh = false) {
   if (!forceRefresh && googleCertCache.certs && now < googleCertCache.expiresAt) {
     return googleCertCache.certs;
   }
-  const res = await fetch(GOOGLE_CERTS_URL);
+  const res = await fetch(GOOGLE_CERTS_URL, { signal: AbortSignal.timeout(8000) });
   if (!res.ok) throw new Error('Failed to fetch Google verification certificates');
   const certs = await res.json();
   const cc = res.headers.get('cache-control') || '';
@@ -212,6 +212,10 @@ async function verifyFirebaseIdToken(idToken) {
   };
 }
 
+function escapeHtml(value) {
+  return String(value ?? '').replace(/[&<>"']/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]));
+}
+
 async function dispatchPasswordResetEmail(email, name, rawToken, origin) {
   const baseUrl = (process.env.APP_URL || origin || '').replace(/\/$/, '');
   const resetUrl = `${baseUrl}/?reset_token=${encodeURIComponent(rawToken)}`;
@@ -223,8 +227,11 @@ async function dispatchPasswordResetEmail(email, name, rawToken, origin) {
     return true;
   }
   if (process.env.RESEND_API_KEY && process.env.SMTP_FROM) {
+    const safeName = escapeHtml(name || '');
+    const safeUrl = escapeHtml(resetUrl);
     const resp = await fetch('https://api.resend.com/emails', {
       method: 'POST',
+      signal: AbortSignal.timeout(8000),
       headers: {
         Authorization: `Bearer ${process.env.RESEND_API_KEY}`,
         'Content-Type': 'application/json',
@@ -233,7 +240,7 @@ async function dispatchPasswordResetEmail(email, name, rawToken, origin) {
         from: process.env.SMTP_FROM,
         to: [email],
         subject: 'إعادة تعيين كلمة المرور - Learn English',
-        html: `<p>مرحباً ${name || ''},</p><p>اضغط على الرابط التالي لإعادة تعيين كلمة المرور (صالح لمدة 15 دقيقة):</p><p><a href="${resetUrl}">${resetUrl}</a></p>`,
+        html: `<p>مرحباً ${safeName},</p><p>اضغط على الرابط التالي لإعادة تعيين كلمة المرور (صالح لمدة 15 دقيقة):</p><p><a href="${safeUrl}">${safeUrl}</a></p>`,
       }),
     });
     return resp.ok;
@@ -242,6 +249,7 @@ async function dispatchPasswordResetEmail(email, name, rawToken, origin) {
 }
 
 app.disable('x-powered-by');
+app.set('trust proxy', 1);
 app.use((req, res, next) => {
   res.set({ 'X-Content-Type-Options': 'nosniff', 'X-Frame-Options': 'SAMEORIGIN', 'Referrer-Policy': 'strict-origin-when-cross-origin', 'Permissions-Policy': 'camera=(), geolocation=()' });
   next();
@@ -250,8 +258,13 @@ app.use(express.json({ limit: '1mb' }));
 const hits = new Map();
 function rateLimit(limit, windowMs) {
   return (req, res, next) => {
-    const key = `${req.ip}:${req.path}`;
     const now = Date.now();
+    if (hits.size > 2000) {
+      for (const [k, v] of hits.entries()) {
+        if (v.until < now) hits.delete(k);
+      }
+    }
+    const key = `${req.ip}:${req.path}`;
     let item = hits.get(key);
     if (!item || item.until < now) item = { count: 0, until: now + windowMs };
     item.count += 1; hits.set(key, item);
@@ -623,14 +636,27 @@ app.put('/api/admin/videos/:id', admin, wrap((req,res) => {
 app.delete('/api/admin/videos/:id', admin, wrap((req,res) => { const result=db.prepare('DELETE FROM video_clips WHERE id=?').run(Number(req.params.id)); if(!result.changes)return res.status(404).json({error:'الفيديو غير موجود.'}); res.json({ok:true}); }));
 app.get('/api/admin/stats', admin, wrap((req,res) => res.json({users:db.prepare('SELECT COUNT(*) n FROM users').get().n,lessons:db.prepare('SELECT COUNT(*) n FROM lesson_attempts').get().n,topics:db.prepare('SELECT COUNT(*) n FROM topics WHERE is_published=1').get().n,videos:db.prepare('SELECT COUNT(*) n FROM video_clips WHERE is_published=1').get().n})));
 
+app.use('/api', (req, res) => res.status(404).json({ error: 'المسار غير موجود.' }));
 app.use(express.static(path.join(__dirname,'public'), { maxAge: production ? '1h' : 0 }));
 app.use((error,req,res,next) => {
-  console.error(error);
+  console.error('[server error]', error?.message || error);
   if (res.headersSent) return next(error);
   const status=error.status || (error.type==='entity.too.large'?413:500);
   res.status(status).json({error:status===500?'حدث خطأ في الخادم.':error.message});
 });
 const server=app.listen(PORT, '0.0.0.0', () => console.log(`Learn English listening on 0.0.0.0:${PORT}; Storage: ${DB_FILE}`));
-function shutdown() { server.close(() => { db.close(); process.exit(0); }); }
-process.on('SIGTERM', shutdown); process.on('SIGINT', shutdown);
+let shuttingDown = false;
+function shutdown(signal) {
+  if (shuttingDown) return;
+  shuttingDown = true;
+  console.log(`Received ${signal || 'shutdown'}, closing server...`);
+  const forceTimer = setTimeout(() => { try { db.close(); } catch (_) {} process.exit(1); }, 5000);
+  forceTimer.unref();
+  server.close(() => { clearTimeout(forceTimer); try { db.close(); } catch (_) {} process.exit(0); });
+  if (typeof server.closeAllConnections === 'function') server.closeAllConnections();
+}
+process.on('SIGTERM', () => shutdown('SIGTERM'));
+process.on('SIGINT', () => shutdown('SIGINT'));
+process.on('unhandledRejection', reason => console.error('[unhandledRejection]', reason?.message || reason));
+process.on('uncaughtException', err => { console.error('[uncaughtException]', err?.message || err); shutdown('uncaughtException'); });
 module.exports = { app, db, server };
