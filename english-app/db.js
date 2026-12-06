@@ -237,6 +237,7 @@ function createPgBackend() {
         database: process.env.SQL_DB_NAME,
         max: 10,
         connectionTimeoutMillis: 15000,
+        idleTimeoutMillis: 30000,
       }
     : {
         connectionString: PG_CONNECTION,
@@ -245,6 +246,7 @@ function createPgBackend() {
           : (process.env.NODE_ENV === 'production' ? { rejectUnauthorized: false } : false),
         max: 10,
         connectionTimeoutMillis: 15000,
+        idleTimeoutMillis: 30000,
       };
 
   const pool = new Pool(poolConfig);
