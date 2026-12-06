@@ -1,0 +1,136 @@
+{
+  "entities": {
+    "UserPrivateProfile": {
+      "title": "User Private Profile",
+      "description": "Isolated private identity metadata for an authenticated Firebase learner.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "description": "Firebase Authentication UID matching the path owner.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "minLength": 3,
+          "maxLength": 254
+        },
+        "name": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 80
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "email", "name", "createdAt", "updatedAt"]
+    },
+    "UserProgressState": {
+      "title": "User Progress State",
+      "description": "Per-user synchronized learning level, active lesson checkpoint, completed lessons, XP, streak, and preferences.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "currentLevel": {
+          "type": "string",
+          "enum": ["A1", "A2", "B1", "B2", "C1", "C2"]
+        },
+        "currentTab": {
+          "type": "string",
+          "enum": ["learn", "shadow", "practice", "feed", "chat"]
+        },
+        "currentLessonKey": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "currentStepIndex": {
+          "type": "integer"
+        },
+        "lastCompletedLessonKey": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "lastCompletedScore": {
+          "type": "integer"
+        },
+        "xp": {
+          "type": "integer"
+        },
+        "streak": {
+          "type": "integer"
+        },
+        "completedLessonsCount": {
+          "type": "integer"
+        },
+        "done": {
+          "type": "object"
+        },
+        "savedWords": {
+          "type": "array"
+        },
+        "voiceGender": {
+          "type": "string",
+          "enum": ["female", "male"]
+        },
+        "voiceSpeed": {
+          "type": "number"
+        },
+        "voiceAccent": {
+          "type": "string",
+          "enum": ["en-US", "en-GB"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "uid",
+        "currentLevel",
+        "currentTab",
+        "currentLessonKey",
+        "currentStepIndex",
+        "lastCompletedLessonKey",
+        "lastCompletedScore",
+        "xp",
+        "streak",
+        "completedLessonsCount",
+        "done",
+        "savedWords",
+        "voiceGender",
+        "voiceSpeed",
+        "voiceAccent",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}/private/{docId}": {
+      "schema": { "$ref": "#/entities/UserPrivateProfile" },
+      "description": "Owner-only PII profile document (docId = 'profile')."
+    },
+    "/users/{userId}/progress/{docId}": {
+      "schema": { "$ref": "#/entities/UserProgressState" },
+      "description": "Owner-only synchronized learning progress snapshot (docId = 'state')."
+    }
+  }
+}

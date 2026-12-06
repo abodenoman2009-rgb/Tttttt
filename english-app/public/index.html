@@ -113,25 +113,16 @@ button{font:inherit;color:inherit;border:0;background:none;cursor:pointer}
 let DB = {}, TODAY = '', DAILY_BY_LV = {};
 const LV = ['A1','A2','B1','B2','C1','C2'];
 let S = {
-  done:{}, saved:[], savedDetails:[], streak:0, xp:0, name:'', level:'A1', dailyGoal:10, dueReviews:0,
+  userId:0, done:{}, scores:{}, saved:[], savedDetails:[], streak:0, xp:0, name:'',
+  level:'A1', currentLevel:'A1', unlockedLevel:'A1', unlockedLevelIdx:0,
+  currentTab:'learn', currentLessonKey:'', currentStepIndex:0,
+  lastCompletedLessonKey:'', lastCompletedScore:null, lastCompletedAt:null,
+  shadowLessonIdx:0, shadowWordIdx:0,
+  completedLessonsCount:0, totalLessonsCount:0, completionPct:0, averageScore:0,
+  nextLessonByLevel:{}, dailyGoal:10, dueReviews:0,
   voiceGender:'female', voiceSpeed:1.0, voiceAccent:'en-US'
 };
-let TOKEN = '';
-function getSavedToken() {
-  try { return localStorage.getItem('tk') || sessionStorage.getItem('tk') || ''; } catch(e) { return ''; }
-}
-function setSavedToken(tk, remember) {
-  TOKEN = tk || '';
-  try {
-    localStorage.removeItem('tk');
-    sessionStorage.removeItem('tk');
-    if (TOKEN) {
-      if (remember) localStorage.setItem('tk', TOKEN);
-      else sessionStorage.setItem('tk', TOKEN);
-    }
-  } catch(e) {}
-}
-TOKEN = getSavedToken();
+try { localStorage.removeItem('tk'); sessionStorage.removeItem('tk'); } catch(e) {}
 try {
   const vp = JSON.parse(localStorage.getItem('voice_prefs') || 'null');
   if (vp) Object.assign(S, vp);
@@ -142,24 +133,120 @@ let lvl = 'A1', tab = 'learn', L = null, hidden = false, showEn = false, modalOp
 let shadowState = { lv:'A1', lessonIdx:0, wordIdx:0, customGender:null, autoAdvance:false, recUrl:null, recBusy:false, recorder:null, chunks:[] };
 let practiceState = { mode:'listen', q:null, answered:false, selected:-1, dictInput:'', dictChecked:false, reviews:[], revIdx:0, revFlip:false };
 let chatState = { dialogues:{}, idx:0, selectedChoice:-1 };
+let refreshPromise = null;
+let stateSyncTimer = null;
 
 function esc(str) {
   return String(str ?? '').replace(/[&<>"']/g, m => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[m]));
 }
 
+async function refreshSessionCookie() {
+  if (refreshPromise) return refreshPromise;
+  refreshPromise = fetch('/api/auth/refresh', {
+    method: 'POST',
+    credentials: 'same-origin',
+    headers: { 'Content-Type':'application/json', 'X-Requested-With':'XMLHttpRequest' },
+    body: '{}'
+  }).then(r => r.ok).catch(() => false).finally(() => { refreshPromise = null; });
+  return refreshPromise;
+}
+
 async function api(p, o = {}) {
   const r = await fetch(p, {
     method: o.m || 'GET',
-    headers: { 'Content-Type':'application/json', ...(TOKEN ? { Authorization:'Bearer ' + TOKEN } : {}) },
-    body: o.b ? JSON.stringify(o.b) : undefined
+    credentials: 'same-origin',
+    keepalive: Boolean(o.keepalive),
+    headers: { 'Content-Type':'application/json', 'X-Requested-With':'XMLHttpRequest' },
+    body: o.b !== undefined ? JSON.stringify(o.b) : undefined
   });
   const j = await r.json().catch(() => ({}));
+  if (r.status === 401 && !o._retried && !['/api/login','/api/register','/api/auth/google','/api/auth/refresh','/api/logout'].includes(p)) {
+    const refreshed = await refreshSessionCookie();
+    if (refreshed) return api(p, { ...o, _retried: true });
+    if (!o.skipLogoutOn401) logout(true);
+    throw new Error(j.error || 'unauthorized');
+  }
   if (!r.ok) {
-    if (r.status === 401 && TOKEN) logout();
     throw new Error(j.error || 'error');
   }
   return j;
 }
+
+function offlineQueueKey(uid = S.userId) { return uid ? `le_sync_q_${uid}` : ''; }
+function readOfflineQueue(uid = S.userId) {
+  const k = offlineQueueKey(uid);
+  if (!k) return [];
+  try {
+    const parsed = JSON.parse(localStorage.getItem(k) || '[]');
+    return Array.isArray(parsed) ? parsed : [];
+  } catch(e) { return []; }
+}
+function writeOfflineQueue(items, uid = S.userId) {
+  const k = offlineQueueKey(uid);
+  if (!k) return;
+  try {
+    if (!items.length) localStorage.removeItem(k);
+    else localStorage.setItem(k, JSON.stringify(items.slice(-50)));
+  } catch(e) {}
+}
+function enqueueOfflineCompletion(item) {
+  if (!S.userId) return;
+  const q = readOfflineQueue(S.userId);
+  q.push(item);
+  writeOfflineQueue(q, S.userId);
+}
+async function flushSyncQueue(uid = S.userId) {
+  const q = readOfflineQueue(uid);
+  if (!q.length) return false;
+  try {
+    const res = await api('/api/progress/sync', { m:'POST', b:{ completions: q } });
+    writeOfflineQueue([], uid);
+    if (res?.me) applyMeSnapshot(res.me);
+    syncFirestoreState();
+    return true;
+  } catch(e) { return false; }
+}
+function currentStatePayload(override = {}) {
+  return {
+    currentLevel: override.currentLevel || lvl || S.currentLevel || 'A1',
+    currentTab: override.currentTab || tab || 'learn',
+    currentLessonKey: override.currentLessonKey !== undefined ? override.currentLessonKey : (L ? L.id : (S.currentLessonKey || '')),
+    currentStepIndex: override.currentStepIndex !== undefined ? override.currentStepIndex : (L ? L.i : 0),
+    shadowLessonIdx: override.shadowLessonIdx !== undefined ? override.shadowLessonIdx : (shadowState.lessonIdx || 0),
+    shadowWordIdx: override.shadowWordIdx !== undefined ? override.shadowWordIdx : (shadowState.wordIdx || 0),
+  };
+}
+async function saveProgressStateNow(override = {}, keepalive = false) {
+  if (!S.userId) return;
+  const payload = currentStatePayload(override);
+  S.currentLevel = payload.currentLevel;
+  S.currentTab = payload.currentTab;
+  if (payload.currentLessonKey !== undefined) S.currentLessonKey = payload.currentLessonKey;
+  S.currentStepIndex = payload.currentStepIndex;
+  S.shadowLessonIdx = payload.shadowLessonIdx;
+  S.shadowWordIdx = payload.shadowWordIdx;
+  try {
+    await api('/api/progress/state', { m:'PUT', b:payload, keepalive, skipLogoutOn401:true });
+    syncFirestoreState();
+  } catch(e) {}
+}
+function scheduleStateSync(override = {}) {
+  if (!S.userId) return;
+  const payload = currentStatePayload(override);
+  S.currentLevel = payload.currentLevel;
+  S.currentTab = payload.currentTab;
+  if (payload.currentLessonKey !== undefined) S.currentLessonKey = payload.currentLessonKey;
+  S.currentStepIndex = payload.currentStepIndex;
+  S.shadowLessonIdx = payload.shadowLessonIdx;
+  S.shadowWordIdx = payload.shadowWordIdx;
+  clearTimeout(stateSyncTimer);
+  stateSyncTimer = setTimeout(() => { saveProgressStateNow(payload); }, 350);
+}
+window.addEventListener('online', () => { if (S.userId) flushSyncQueue(S.userId); });
+window.addEventListener('pagehide', () => { if (S.userId) saveProgressStateNow({}, true); });
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'hidden' && S.userId) saveProgressStateNow({}, true);
+});
 
 function toast(m) {
   document.querySelectorAll('.toast').forEach(x => x.remove());
@@ -238,7 +325,8 @@ async function fetchTtsUrl(txt, opts) {
           return obj;
         }
       }
-      const res = await fetch(url, { headers: TOKEN ? { Authorization:'Bearer ' + TOKEN } : {} });
+      let res = await fetch(url, { credentials: 'same-origin' });
+      if (res.status === 401 && await refreshSessionCookie()) res = await fetch(url, { credentials: 'same-origin' });
       if (!res.ok) throw new Error('TTS');
       const cl = res.clone();
       const b = await res.blob();
@@ -250,7 +338,8 @@ async function fetchTtsUrl(txt, opts) {
     } catch(e) {}
   }
 
-  const res = await fetch(url, { headers: TOKEN ? { Authorization:'Bearer ' + TOKEN } : {} });
+  let res = await fetch(url, { credentials: 'same-origin' });
+  if (res.status === 401 && await refreshSessionCookie()) res = await fetch(url, { credentials: 'same-origin' });
   if (!res.ok) throw new Error('TTS');
   const b = await res.blob();
   if (b.size < 100) throw new Error('Empty');
@@ -405,22 +494,66 @@ function learnedWords(lv) {
 function doneLessons(lv) {
   return topicsForLevel(lv).filter(t => S.done[t.k]).length;
 }
+function isLevelUnlocked(lv) {
+  const unlockedIdx = Math.max(0, LV.indexOf(S.unlockedLevel || 'A1'));
+  return LV.indexOf(lv) <= unlockedIdx;
+}
+function isLessonUnlocked(k) {
+  const t = DB[k];
+  if (!t || !isLevelUnlocked(t.level)) return false;
+  if (S.done[k]) return true;
+  const items = topicsForLevel(t.level);
+  let firstTodoIdx = items.findIndex(d => !S.done[d.k]);
+  if (firstTodoIdx === -1) firstTodoIdx = items.length - 1;
+  const idx = items.findIndex(d => d.k === k);
+  return idx >= 0 && idx <= firstTodoIdx;
+}
+function selectLevel(l) {
+  if (!isLevelUnlocked(l)) return toast('أكمل المستوى السابق لفتح ' + l + ' 🔒');
+  lvl = l;
+  shadowState.lv = l;
+  shadowState.lessonIdx = 0;
+  shadowState.wordIdx = 0;
+  practiceState.q = null;
+  const items = topicsForLevel(l);
+  const nextK = S.nextLessonByLevel?.[l] || items.find(d => !S.done[d.k])?.k || items[0]?.k || '';
+  scheduleStateSync({ currentLevel: l, currentLessonKey: nextK, currentStepIndex: 0, shadowLessonIdx: 0, shadowWordIdx: 0 });
+  home();
+}
+function selectTab(nextTab) {
+  tab = nextTab;
+  stopAudio();
+  scheduleStateSync({ currentTab: nextTab });
+  home();
+}
 
 function home() {
   L = null;
+  if (!isLevelUnlocked(lvl)) lvl = S.unlockedLevel || 'A1';
   const items = topicsForLevel(lvl);
   const doneCnt = doneLessons(lvl);
   const totCnt = items.length || 1;
   const pct = Math.round((doneCnt / totCnt) * 100);
+  let firstTodoIdx = items.findIndex(d => !S.done[d.k]);
+  if (firstTodoIdx === -1) firstTodoIdx = items.length - 1;
+  const activeKey = (S.currentLessonKey && DB[S.currentLessonKey]?.level === lvl && isLessonUnlocked(S.currentLessonKey))
+    ? S.currentLessonKey
+    : (items[firstTodoIdx]?.k || '');
 
   let h = `<div class="top"><div class="pill" onclick="profileView()">👤 Profile ›</div><div class="pill" style="flex:1" onclick="savedView()">🔖 Saved Words</div><div class="pill" style="color:#ffc400">🔥 ${S.streak}</div></div>
-  <div class="lv">${LV.map(l => `<button class="${l===lvl?'on':''}" onclick="lvl='${l}';shadowState.lv='${l}';shadowState.lessonIdx=0;shadowState.wordIdx=0;practiceState.q=null;home()">${l}</button>`).join('')}</div>`;
+  <div class="lv">${LV.map(l => {
+    const open = isLevelUnlocked(l);
+    return `<button class="${l===lvl?'on':''}" style="${open?'':'opacity:.48'}" onclick="selectLevel('${l}')">${l}${open?'':' 🔒'}</button>`;
+  }).join('')}</div>`;
 
   if (tab === 'learn') {
     h += `<div class="lcard"><div><b>${lvl}</b><br><span class="cnt">📚 ${doneCnt}/${items.length} · ${learnedWords(lvl)}/${totalWords(lvl)}</span></div><div class="ring" style="background:conic-gradient(#2b8be0 ${pct}%,#fff 0)"><span>${pct}%</span></div></div><div id="path">`;
     items.forEach((d, i) => {
       const st = S.done[d.k] || 0;
-      h += `<div class="node" style="margin-left:calc(50% - 65px + ${[0,50,90][i%3]}px - 40px)" onclick="start('${d.k}')"><div class="stars">${[1,2,3].map(n => `<span class="${n<=st?'g':''}">★</span>`).join('')}</div><div class="c">${esc(d.e)}</div>${esc(d.t)}</div>`;
+      const unlocked = Boolean(st) || i <= firstTodoIdx;
+      const isActive = d.k === activeKey;
+      const circleStyle = isActive ? 'border-color:var(--bl);box-shadow:0 0 0 3px rgba(79,140,255,.35)' : '';
+      h += `<div class="node" style="margin-left:calc(50% - 65px + ${[0,50,90][i%3]}px - 40px);${unlocked?'':'opacity:.45'}" onclick="${unlocked ? `start('${d.k}')` : `toast('أكمل الدرس السابق أولاً 🔒')`}"><div class="stars">${unlocked ? [1,2,3].map(n => `<span class="${n<=st?'g':''}">★</span>`).join('') : '🔒'}</div><div class="c" style="${circleStyle}">${esc(d.e)}</div>${esc(d.t)}</div>`;
     });
     h += '</div>';
   } else if (tab === 'shadow') {
@@ -433,7 +566,7 @@ function home() {
     h += buildChatHtml();
   }
 
-  h += `<div class="nav">${[['learn','✏️','Learn'],['shadow','🗣️','Shadowing'],['practice','🎙️','Practice'],['feed','📰','Feed'],['chat','💬','Chat']].map(n => `<button class="${tab===n[0]?'on':''}" onclick="tab='${n[0]}';stopAudio();home()"><i>${n[1]}</i>${n[2]}</button>`).join('')}</div>`;
+  h += `<div class="nav">${[['learn','✏️','Learn'],['shadow','🗣️','Shadowing'],['practice','🎙️','Practice'],['feed','📰','Feed'],['chat','💬','Chat']].map(n => `<button class="${tab===n[0]?'on':''}" onclick="selectTab('${n[0]}')"><i>${n[1]}</i>${n[2]}</button>`).join('')}</div>`;
   A.innerHTML = h;
   renderModal();
 }
@@ -483,7 +616,9 @@ function quizOpts(x) {
   return shuffle([{ ar:x[1], ok:true }, ...picks.map(p => ({ ar:p[1], ok:false }))]);
 }
 
-function start(k) {
+function start(k, resumeStep = 0) {
+  if (!DB[k]) return;
+  if (!isLessonUnlocked(k)) return toast('أكمل الدرس السابق أولاً 🔒');
   stopAudio();
   const w = DB[k].w, steps = [];
   w.forEach((x, i) => steps.push({ k:'card', x, n:i+1 }));
@@ -491,8 +626,10 @@ function start(k) {
   w.forEach(x => steps.push({ k:'type', x, t:x[0] }));
   w.slice(0, 2).forEach(x => { if (x[4]) steps.push({ k:'type', x, t:x[4], sent:1 }); });
   w.slice(0, 3).forEach((x, i) => steps.push({ k:'quiz', x, qn:i+1, qt:Math.min(3, w.length), opts:quizOpts(x), ans:-1 }));
-  L = { id:k, steps, i:0, right:0, qt:Math.min(3, w.length), revs:[], spokenIdx:-1 };
+  const startIdx = Math.max(0, Math.min(steps.length - 1, Number(resumeStep) || 0));
+  L = { id:k, steps, i:startIdx, right:0, qt:Math.min(3, w.length), revs:[], spokenIdx:-1 };
   hidden = false; showEn = false;
+  saveProgressStateNow({ currentLevel: DB[k].level, currentTab: 'learn', currentLessonKey: k, currentStepIndex: L.i });
   render();
   speakLessonStep();
 }
@@ -508,7 +645,7 @@ function toggleSave(noRerender = false) {
     S.saved = S.saved.filter(s => s[0].toLowerCase() !== x[0].toLowerCase());
     if (S.savedDetails) S.savedDetails = S.savedDetails.filter(s => s.en.toLowerCase() !== x[0].toLowerCase());
   }
-  api('/api/saved', { m:'POST', b:{ en:x[0], on } }).catch(() => {});
+  api('/api/saved', { m:'POST', b:{ en:x[0], on } }).then(() => syncFirestoreState()).catch(() => {});
   if (noRerender) {
     if ($('#bm')) $('#bm').textContent = on ? '🔖' : '🏷️';
     const cnt = A.querySelector('.hd span');
@@ -523,11 +660,12 @@ function go(d) {
   if (L.i >= L.steps.length) return finish();
   L.spokenIdx = -1;
   showEn = false;
+  scheduleStateSync({ currentLevel: DB[L.id].level, currentTab: 'learn', currentLessonKey: L.id, currentStepIndex: L.i });
   render();
   speakLessonStep();
 }
 function header() {
-  return `<div class="hd"><button class="ib" onclick="stopAudio();home()">‹</button><div class="bar"><div style="width:${L.i/L.steps.length*100}%"></div></div><span style="font-weight:700">📚 ${S.saved.length}</span><button class="ib" onclick="openVoiceModal()">⚙️</button></div>`;
+  return `<div class="hd"><button class="ib" onclick="stopAudio();saveProgressStateNow({currentStepIndex:0,currentLessonKey:L?L.id:S.currentLessonKey});home()">‹</button><div class="bar"><div style="width:${L.i/L.steps.length*100}%"></div></div><span style="font-weight:700">📚 ${S.saved.length}</span><button class="ib" onclick="openVoiceModal()">⚙️</button></div>`;
 }
 
 function render() {
@@ -681,11 +819,29 @@ function typing(s) {
 
 function finish() {
   stopAudio();
+  const lessonId = L.id;
   const score = L.qt ? Math.round((L.right / L.qt) * 100) : 100;
-  S.done[L.id] = 3;
-  api('/api/lessons/' + encodeURIComponent(L.id) + '/complete', { m:'POST', b:{ score } }).then(r => { S.streak = r.streak; S.xp = r.xp; if (!L && tab === 'learn') home(); }).catch(() => {});
-  for (const r of L.revs) api('/api/reviews/' + r.id, { m:'POST', b:{ correct:r.correct } }).catch(() => {});
-  A.innerHTML = `<div class="done"><div style="font-size:90px">🎉</div><h2>أحسنت!</h2><div class="stars"><span class="g">★★★</span></div><p style="color:var(--mu)">أنهيت درس ${esc(DB[L.id].t)}<br>+${DB[L.id].w.length*2} XP</p></div><div class="foot"><button class="nx" onclick="home()">Continue</button></div>`;
+  const attemptId = (window.crypto?.randomUUID ? window.crypto.randomUUID() : (Date.now() + '-' + Math.random().toString(36).slice(2)));
+  S.done[lessonId] = 3;
+  S.scores = S.scores || {};
+  S.scores[lessonId] = Math.max(S.scores[lessonId] || 0, score);
+  S.lastCompletedLessonKey = lessonId;
+  S.lastCompletedScore = score;
+  S.currentStepIndex = 0;
+
+  api('/api/lessons/' + encodeURIComponent(lessonId) + '/complete', { m:'POST', b:{ score, attemptId }, keepalive:true })
+    .then(r => {
+      if (r.me) applyMeSnapshot(r.me);
+      else { S.streak = r.streak; S.xp = r.xp; }
+      syncFirestoreState();
+      if (!L && tab === 'learn') home();
+    })
+    .catch(() => {
+      enqueueOfflineCompletion({ lessonKey: lessonId, score, attemptId, ts: Date.now() });
+      toast('تم حفظ التقدم مؤقتاً وسيُزامن تلقائياً');
+    });
+  for (const r of L.revs) api('/api/reviews/' + r.id, { m:'POST', b:{ correct:r.correct }, keepalive:true }).catch(() => {});
+  A.innerHTML = `<div class="done"><div style="font-size:90px">🎉</div><h2>أحسنت!</h2><div class="stars"><span class="g">★★★</span></div><p style="color:var(--mu)">أنهيت درس ${esc(DB[lessonId].t)}<br>+${DB[lessonId].w.length*2} XP</p></div><div class="foot"><button class="nx" onclick="home()">Continue</button></div>`;
 }
 
 // ===== التبويبات: Shadowing / Practice / Feed / Chat بنفس التصميم البسيط =====
@@ -741,6 +897,7 @@ function shStep(d) {
   if (shadowState.wordIdx >= lesson.w.length) { shadowState.lessonIdx = (shadowState.lessonIdx + 1) % items.length; shadowState.wordIdx = 0; }
   else if (shadowState.wordIdx < 0) { shadowState.lessonIdx = (shadowState.lessonIdx - 1 + items.length) % items.length; shadowState.wordIdx = items[shadowState.lessonIdx].w.length - 1; }
   shadowState.recUrl = null;
+  scheduleStateSync({ shadowLessonIdx: shadowState.lessonIdx, shadowWordIdx: shadowState.wordIdx });
   home();
   playShadow();
 }
@@ -856,23 +1013,178 @@ try {
   }
 } catch(e) {}
 
+const OperationType = {
+  CREATE: 'create',
+  UPDATE: 'update',
+  DELETE: 'delete',
+  LIST: 'list',
+  GET: 'get',
+  WRITE: 'write',
+};
+
+function handleFirestoreError(error, operationType, path) {
+  const user = fbRuntime?.auth?.currentUser;
+  const errInfo = {
+    error: error instanceof Error ? error.message : String(error),
+    authInfo: {
+      userId: user?.uid || null,
+      email: user?.email || null,
+      emailVerified: user?.emailVerified ?? null,
+      isAnonymous: user?.isAnonymous ?? null,
+      tenantId: user?.tenantId || null,
+      providerInfo: (user?.providerData || []).map(p => ({ providerId: p.providerId, email: p.email })),
+    },
+    operationType,
+    path,
+  };
+  console.error('Firestore Error:', JSON.stringify(errInfo));
+  throw new Error(JSON.stringify(errInfo));
+}
+
+async function testFirestoreConnection(fb) {
+  try {
+    await fb.getDocFromServer(fb.doc(fb.db, 'test', 'connection'));
+  } catch (error) {
+    if (error instanceof Error && error.message.includes('the client is offline')) {
+      console.error('Please check your Firebase configuration.');
+    }
+  }
+}
+
 async function getFirebaseAuth() {
   if (fbRuntime) return fbRuntime;
   const cfg = await fetch('/api/auth/config').then(r => r.json()).catch(() => null);
   if (!cfg?.googleEnabled || !cfg.firebase?.apiKey) return null;
-  const [{ initializeApp, getApps }, { getAuth, GoogleAuthProvider, signInWithPopup, sendPasswordResetEmail, signOut }] = await Promise.all([
+  const [
+    { initializeApp, getApps },
+    { getAuth, GoogleAuthProvider, signInWithPopup, sendPasswordResetEmail, signOut, setPersistence, browserLocalPersistence },
+    { getFirestore, doc, getDoc, getDocFromServer, setDoc, updateDoc, serverTimestamp }
+  ] = await Promise.all([
     import('https://www.gstatic.com/firebasejs/11.0.2/firebase-app.js'),
-    import('https://www.gstatic.com/firebasejs/11.0.2/firebase-auth.js')
+    import('https://www.gstatic.com/firebasejs/11.0.2/firebase-auth.js'),
+    import('https://www.gstatic.com/firebasejs/11.0.2/firebase-firestore.js')
   ]);
   const app = getApps().length ? getApps()[0] : initializeApp(cfg.firebase);
   const auth = getAuth(app);
-  fbRuntime = { auth, GoogleAuthProvider, signInWithPopup, sendPasswordResetEmail, signOut };
+  await setPersistence(auth, browserLocalPersistence).catch(() => {});
+  const db = cfg.firebase.firestoreDatabaseId
+    ? getFirestore(app, cfg.firebase.firestoreDatabaseId)
+    : getFirestore(app);
+  fbRuntime = {
+    auth, db, GoogleAuthProvider, signInWithPopup, sendPasswordResetEmail, signOut,
+    doc, getDoc, getDocFromServer, setDoc, updateDoc, serverTimestamp
+  };
+  testFirestoreConnection(fbRuntime);
   return fbRuntime;
 }
 
-function logout() {
+async function syncFirestoreState() {
+  const fb = fbRuntime;
+  const u = fb?.auth?.currentUser;
+  if (!fb || !u || !u.uid || !u.emailVerified) return;
+  const uid = u.uid;
+  const profilePath = `users/${uid}/private/profile`;
+  const statePath = `users/${uid}/progress/state`;
+  try {
+    const profSnap = await fb.getDoc(fb.doc(fb.db, 'users', uid, 'private', 'profile')).catch(err => handleFirestoreError(err, OperationType.GET, profilePath));
+    if (!profSnap.exists()) {
+      await fb.setDoc(fb.doc(fb.db, 'users', uid, 'private', 'profile'), {
+        uid,
+        email: String(u.email || '').slice(0, 254),
+        name: String(S.name || u.displayName || '').slice(0, 80),
+        createdAt: fb.serverTimestamp(),
+        updatedAt: fb.serverTimestamp(),
+      }).catch(err => handleFirestoreError(err, OperationType.CREATE, profilePath));
+    }
+    const payloadCore = {
+      currentLevel: LV.includes(S.currentLevel || lvl) ? (S.currentLevel || lvl) : 'A1',
+      currentTab: ['learn','shadow','practice','feed','chat'].includes(S.currentTab || tab) ? (S.currentTab || tab) : 'learn',
+      currentLessonKey: String(S.currentLessonKey || '').slice(0, 64),
+      currentStepIndex: Math.max(0, Math.min(500, Math.trunc(Number(S.currentStepIndex) || 0))),
+      lastCompletedLessonKey: String(S.lastCompletedLessonKey || '').slice(0, 64),
+      lastCompletedScore: Math.max(0, Math.min(100, Math.trunc(Number(S.lastCompletedScore ?? 0)))),
+      xp: Math.max(0, Math.trunc(Number(S.xp) || 0)),
+      streak: Math.max(0, Math.trunc(Number(S.streak) || 0)),
+      completedLessonsCount: Math.max(0, Math.trunc(Object.keys(S.done || {}).length)),
+      done: S.done || {},
+      savedWords: (S.saved || []).slice(0, 500).map(pair => String(pair[0] || '').slice(0, 80)),
+      voiceGender: S.voiceGender === 'male' ? 'male' : 'female',
+      voiceSpeed: Math.max(0.5, Math.min(1.5, Number(S.voiceSpeed) || 1.0)),
+      voiceAccent: S.voiceAccent === 'en-GB' ? 'en-GB' : 'en-US',
+      updatedAt: fb.serverTimestamp(),
+    };
+    const stateRef = fb.doc(fb.db, 'users', uid, 'progress', 'state');
+    const stateSnap = await fb.getDoc(stateRef).catch(err => handleFirestoreError(err, OperationType.GET, statePath));
+    if (!stateSnap.exists()) {
+      await fb.setDoc(stateRef, {
+        uid,
+        ...payloadCore,
+        createdAt: fb.serverTimestamp(),
+      }).catch(err => handleFirestoreError(err, OperationType.CREATE, statePath));
+    } else {
+      await fb.updateDoc(stateRef, payloadCore).catch(err => handleFirestoreError(err, OperationType.UPDATE, statePath));
+    }
+  } catch(e) {}
+}
+
+async function reconcileFirestoreProgress() {
+  try {
+    const fb = await getFirebaseAuth().catch(() => null);
+    const u = fb?.auth?.currentUser;
+    if (!fb || !u || !u.uid || !u.emailVerified) return;
+    const statePath = `users/${u.uid}/progress/state`;
+    const snap = await fb.getDoc(fb.doc(fb.db, 'users', u.uid, 'progress', 'state')).catch(err => handleFirestoreError(err, OperationType.GET, statePath));
+    if (!snap.exists()) {
+      await syncFirestoreState();
+      return;
+    }
+    const remote = snap.data() || {};
+    const remoteDone = (remote.done && typeof remote.done === 'object') ? remote.done : {};
+    const missing = Object.keys(remoteDone).filter(k => DB[k] && !S.done[k]);
+    missing.sort((a, b) => (LV.indexOf(DB[a].level) - LV.indexOf(DB[b].level)) || (DB[a].id - DB[b].id));
+    if (missing.length) {
+      const completions = missing.map(lessonKey => ({ lessonKey, score: 100, attemptId: `fs-sync-${lessonKey}` }));
+      const synced = await api('/api/progress/sync', { m:'POST', b:{ completions } }).catch(() => null);
+      if (synced?.me) applyMeSnapshot(synced.me);
+    } else {
+      await syncFirestoreState();
+    }
+  } catch(e) {}
+}
+
+function applyMeSnapshot(m) {
+  if (!m) return;
+  Object.assign(S, m);
+  lvl = m.currentLevel || m.level || 'A1';
+  tab = ['learn','shadow','practice','feed','chat'].includes(m.currentTab) ? m.currentTab : 'learn';
+  shadowState.lv = lvl;
+  if (m.shadowLessonIdx !== undefined) shadowState.lessonIdx = Number(m.shadowLessonIdx) || 0;
+  if (m.shadowWordIdx !== undefined) shadowState.wordIdx = Number(m.shadowWordIdx) || 0;
+}
+
+async function logout(silent = false) {
   stopAudio();
-  setSavedToken('', false);
+  clearTimeout(stateSyncTimer);
+  L = null;
+  if (!silent) {
+    await fetch('/api/logout', {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: { 'Content-Type':'application/json', 'X-Requested-With':'XMLHttpRequest' },
+      body: '{}'
+    }).catch(() => {});
+  }
+  S = {
+    userId:0, done:{}, scores:{}, saved:[], savedDetails:[], streak:0, xp:0, name:'',
+    level:'A1', currentLevel:'A1', unlockedLevel:'A1', unlockedLevelIdx:0,
+    currentTab:'learn', currentLessonKey:'', currentStepIndex:0,
+    lastCompletedLessonKey:'', lastCompletedScore:null, lastCompletedAt:null,
+    shadowLessonIdx:0, shadowWordIdx:0,
+    completedLessonsCount:0, totalLessonsCount:0, completionPct:0, averageScore:0,
+    nextLessonByLevel:{}, dailyGoal:10, dueReviews:0,
+    voiceGender:'female', voiceSpeed:1.0, voiceAccent:'en-US'
+  };
+  lvl = 'A1'; tab = 'learn';
   authState.err = '';
   authState.info = '';
   authState.busy = '';
@@ -1074,10 +1386,9 @@ async function doAuth(reg) {
   authView();
 
   try {
-    const body = reg ? { name, email, password, confirmPassword } : { email, password };
-    const r = await api(reg ? '/api/register' : '/api/login', { m: 'POST', b: body });
+    const body = reg ? { name, email, password, confirmPassword, remember } : { email, password, remember };
+    await api(reg ? '/api/register' : '/api/login', { m: 'POST', b: body });
     authState.busy = '';
-    setSavedToken(r.token, remember);
     boot();
   } catch(e) {
     authState.busy = '';
@@ -1102,9 +1413,8 @@ async function doGoogleAuth() {
     provider.setCustomParameters({ prompt: 'select_account' });
     const cred = await fb.signInWithPopup(fb.auth, provider);
     const idToken = await cred.user.getIdToken();
-    const r = await api('/api/auth/google', { m: 'POST', b: { idToken } });
+    await api('/api/auth/google', { m: 'POST', b: { idToken, remember } });
     authState.busy = '';
-    setSavedToken(r.token, remember);
     boot();
   } catch(e) {
     authState.busy = '';
@@ -1178,14 +1488,28 @@ async function doResetPassword() {
 }
 
 async function boot() {
-  if (!TOKEN) return authView();
+  try { localStorage.removeItem('tk'); sessionStorage.removeItem('tk'); } catch(e) {}
   try {
-    const [c, m, dlg] = await Promise.all([api('/api/course'), api('/api/me'), api('/api/dialogues').catch(() => ({ dialogues:{} }))]);
+    const sess = await fetch('/api/auth/session', { credentials:'same-origin' }).then(r => r.json()).catch(() => ({ authenticated:false }));
+    if (!sess?.authenticated) return authView();
+    if (sess.userId) S.userId = sess.userId;
+    await flushSyncQueue(sess.userId).catch(() => false);
+
+    const [c, m, dlg] = await Promise.all([
+      api('/api/course'),
+      api('/api/me'),
+      api('/api/dialogues').catch(() => ({ dialogues:{} }))
+    ]);
     DB = c.topics || {}; TODAY = c.today || ''; DAILY_BY_LV = c.dailyByLevel || {};
-    Object.assign(S, m);
-    lvl = m.level || 'A1'; shadowState.lv = lvl;
+    applyMeSnapshot(m);
     chatState.dialogues = dlg.dialogues || {};
-    home();
+    await reconcileFirestoreProgress();
+
+    if (tab === 'learn' && S.currentLessonKey && S.currentStepIndex > 0 && DB[S.currentLessonKey] && isLessonUnlocked(S.currentLessonKey)) {
+      start(S.currentLessonKey, S.currentStepIndex);
+    } else {
+      home();
+    }
   } catch(e) { authView(); }
 }
 boot();

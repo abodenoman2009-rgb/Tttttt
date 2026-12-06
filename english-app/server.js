@@ -9,7 +9,6 @@ const { synthesizeSpeech } = require('./tts');
 
 const app = express();
 const PORT = Number(process.env.PORT) || 3000;
-const DB_FILE = process.env.DB_FILE || 'in-memory';
 
 const production = process.env.NODE_ENV === 'production';
 if (production && (!process.env.JWT_SECRET || process.env.JWT_SECRET.length < 32 || !process.env.ADMIN_KEY || process.env.ADMIN_KEY.length < 16)) {
@@ -18,103 +17,50 @@ if (production && (!process.env.JWT_SECRET || process.env.JWT_SECRET.length < 32
 const SECRET = process.env.JWT_SECRET || crypto.randomBytes(48).toString('hex');
 const ADMIN = process.env.ADMIN_KEY || crypto.randomBytes(24).toString('hex');
 const LEVELS = ['A1', 'A2', 'B1', 'B2', 'C1', 'C2'];
+const TABS = ['learn', 'shadow', 'practice', 'feed', 'chat'];
 const DAY_MS = 86400000;
+const ACCESS_TTL_SEC = 15 * 60; // 15 minutes short-lived access token
+const REFRESH_PERSISTENT_DAYS = 365; // 1 year sliding refresh token when Remember Me is enabled
+const REFRESH_SESSION_DAYS = 30;
 const today = () => new Date().toISOString().slice(0, 10);
 
-// The base schema is intentionally additive. Existing rows and database files are never reset.
-db.exec(fs.readFileSync(path.join(__dirname, 'schema.sql'), 'utf8'));
-function columns(table) { return new Set(db.prepare(`PRAGMA table_info(${table})`).all().map(row => row.name)); }
-function addColumn(table, column, declaration) {
-  if (!columns(table).has(column)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${declaration}`);
-}
-addColumn('users', 'level', "TEXT NOT NULL DEFAULT 'A1'");
-addColumn('users', 'daily_goal', 'INTEGER NOT NULL DEFAULT 10');
-addColumn('users', 'role', "TEXT NOT NULL DEFAULT 'user'");
-addColumn('users', 'voice_gender', "TEXT NOT NULL DEFAULT 'female'");
-addColumn('users', 'voice_speed', 'REAL NOT NULL DEFAULT 1.0');
-addColumn('users', 'voice_accent', "TEXT NOT NULL DEFAULT 'en-US'");
-addColumn('users', 'google_id', 'TEXT');
-addColumn('users', 'auth_provider', "TEXT NOT NULL DEFAULT 'local'");
-addColumn('words', 'audio_url', 'TEXT');
-addColumn('topics', 'objective', 'TEXT');
-addColumn('topics', 'is_published', 'INTEGER NOT NULL DEFAULT 1');
-
-db.exec(`
-  CREATE TABLE IF NOT EXISTS user_word_reviews (
-    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-    word_id INTEGER NOT NULL REFERENCES words(id) ON DELETE CASCADE,
-    correct_count INTEGER NOT NULL DEFAULT 0,
-    wrong_count INTEGER NOT NULL DEFAULT 0,
-    interval_step INTEGER NOT NULL DEFAULT 0,
-    mastery REAL NOT NULL DEFAULT 0,
-    last_reviewed_at TEXT,
-    due_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    PRIMARY KEY (user_id, word_id)
-  );
-  CREATE INDEX IF NOT EXISTS idx_reviews_due ON user_word_reviews(user_id, due_at);
-  CREATE TABLE IF NOT EXISTS lesson_attempts (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-    topic_id INTEGER NOT NULL REFERENCES topics(id) ON DELETE CASCADE,
-    completed_date TEXT NOT NULL,
-    attempt_key TEXT NOT NULL,
-    score INTEGER NOT NULL DEFAULT 0,
-    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    UNIQUE(user_id, topic_id, completed_date)
-  );
-  CREATE TABLE IF NOT EXISTS video_clips (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    topic_id INTEGER REFERENCES topics(id) ON DELETE SET NULL,
-    title TEXT NOT NULL,
-    source TEXT NOT NULL,
-    url TEXT NOT NULL,
-    license TEXT NOT NULL,
-    duration_seconds INTEGER,
-    start_seconds INTEGER NOT NULL DEFAULT 0,
-    end_seconds INTEGER,
-    level TEXT NOT NULL DEFAULT 'A1',
-    words_json TEXT NOT NULL DEFAULT '[]',
-    default_speed REAL NOT NULL DEFAULT 1,
-    is_published INTEGER NOT NULL DEFAULT 0,
-    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
-  );
-  CREATE TABLE IF NOT EXISTS video_lines (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    clip_id INTEGER NOT NULL REFERENCES video_clips(id) ON DELETE CASCADE,
-    line_order INTEGER NOT NULL DEFAULT 0,
-    start_seconds REAL,
-    end_seconds REAL,
-    text_en TEXT NOT NULL,
-    text_ar TEXT NOT NULL,
-    target_word TEXT
-  );
-  CREATE INDEX IF NOT EXISTS idx_video_lines_clip ON video_lines(clip_id, line_order);
-  CREATE TABLE IF NOT EXISTS password_resets (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-    token_hash TEXT UNIQUE NOT NULL,
-    expires_at TEXT NOT NULL,
-    used_at TEXT,
-    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
-  );
-`);
-
-function addTopic(topic, order) {
-  const insertTopic = db.prepare('INSERT INTO topics(key,title,emoji,level,ord,objective) VALUES(?,?,?,?,?,?)');
-  const result = insertTopic.run(topic.key, topic.title, topic.emoji || '📘', topic.level || 'A1', order || 0, topic.objective || null);
-  const insertWord = db.prepare('INSERT INTO words(topic_id,en,ar,def_ar,emoji,sent_en,sent_ar,ord,audio_url) VALUES(?,?,?,?,?,?,?,?,?)');
-  (topic.words || []).forEach((word, i) => insertWord.run(result.lastInsertRowid, word[0], word[1], word[2] || '', word[3] || '📘', word[4] || '', word[5] || '', i, word[6] || null));
-}
-// Seed only missing topic keys. This also installs new sample levels on older databases without replacing content.
 const seed = require('./seed.json');
-const insertMissing = db.transaction(() => {
-  let order = db.prepare('SELECT COALESCE(MAX(ord),-1)+1 AS n FROM topics').get().n;
-  for (const topic of seed) {
-    if (!db.prepare('SELECT 1 FROM topics WHERE key=?').get(topic.key)) addTopic(topic, order++);
+const DIALOGUES = require('./dialogues');
+
+async function addTopic(tx, topic, order) {
+  const result = await tx.insert(
+    'INSERT INTO topics(key,title,emoji,level,ord,objective) VALUES(?,?,?,?,?,?)',
+    [topic.key, topic.title, topic.emoji || '📘', topic.level || 'A1', order || 0, topic.objective || null]
+  );
+  const words = topic.words || [];
+  for (let i = 0; i < words.length; i++) {
+    const word = words[i];
+    await tx.insert(
+      'INSERT INTO words(topic_id,en,ar,def_ar,emoji,sent_en,sent_ar,ord,audio_url) VALUES(?,?,?,?,?,?,?,?,?)',
+      [result.lastInsertRowid, word[0], word[1], word[2] || '', word[3] || '📘', word[4] || '', word[5] || '', i, word[6] || null]
+    );
   }
-});
-insertMissing();
+}
+
+async function insertMissingSeed() {
+  await db.transaction(async tx => {
+    const existingRows = await tx.all('SELECT key FROM topics');
+    const existingKeys = new Set(existingRows.map(r => r.key));
+    const maxRow = await tx.get('SELECT COALESCE(MAX(ord),-1)+1 AS n FROM topics');
+    let order = Number(maxRow?.n || 0);
+    for (const topic of seed) {
+      if (!existingKeys.has(topic.key)) {
+        await addTopic(tx, topic, order++);
+        existingKeys.add(topic.key);
+      }
+    }
+  });
+}
+
+const ready = (async () => {
+  await db.initSchema();
+  await insertMissingSeed();
+})();
 
 function loadFirebaseWebConfig() {
   const candidates = [
@@ -135,6 +81,7 @@ function loadFirebaseWebConfig() {
       apiKey: process.env.FIREBASE_API_KEY,
       authDomain: process.env.FIREBASE_AUTH_DOMAIN,
       appId: process.env.FIREBASE_APP_ID || '',
+      firestoreDatabaseId: process.env.FIREBASE_FIRESTORE_DATABASE_ID || '',
     };
   }
   return null;
@@ -248,13 +195,171 @@ async function dispatchPasswordResetEmail(email, name, rawToken, origin) {
   return false;
 }
 
+// ===== Cookie, Refresh Token & CSRF Helpers =====
+function parseCookies(req) {
+  const raw = req.headers?.cookie || '';
+  const out = {};
+  if (!raw) return out;
+  for (const part of raw.split(';')) {
+    const eq = part.indexOf('=');
+    if (eq <= 0) continue;
+    const k = part.slice(0, eq).trim();
+    const v = part.slice(eq + 1).trim();
+    try { out[k] = decodeURIComponent(v); } catch (_) { out[k] = v; }
+  }
+  return out;
+}
+
+function isHttpsRequest(req) {
+  if (req.secure) return true;
+  const proto = String(req.get('x-forwarded-proto') || '').split(',')[0].trim().toLowerCase();
+  return proto === 'https';
+}
+
+function buildCookieString(req, name, value, maxAgeSeconds) {
+  const parts = [`${name}=${encodeURIComponent(value)}`, 'Path=/', 'HttpOnly'];
+  if (typeof maxAgeSeconds === 'number') {
+    parts.push(`Max-Age=${maxAgeSeconds}`);
+    if (maxAgeSeconds <= 0) parts.push('Expires=Thu, 01 Jan 1970 00:00:00 GMT');
+  }
+  if (isHttpsRequest(req)) {
+    parts.push('Secure', 'SameSite=None', 'Partitioned');
+  } else {
+    parts.push('SameSite=Lax');
+  }
+  return parts.join('; ');
+}
+
+function setAuthCookies(req, res, accessJwt, refreshRaw, persistent = true) {
+  const cookies = [
+    buildCookieString(req, 'le_at', accessJwt, ACCESS_TTL_SEC),
+    buildCookieString(req, 'le_rt', refreshRaw, persistent ? REFRESH_PERSISTENT_DAYS * 86400 : undefined),
+  ];
+  res.setHeader('Set-Cookie', cookies);
+}
+
+function clearAuthCookies(req, res) {
+  res.setHeader('Set-Cookie', [
+    buildCookieString(req, 'le_at', '', 0),
+    buildCookieString(req, 'le_rt', '', 0),
+  ]);
+}
+
+function hashToken(raw) {
+  return crypto.createHash('sha256').update(String(raw)).digest('hex');
+}
+
+const accessTokenFor = id => jwt.sign({ uid: id, type: 'access' }, SECRET, { expiresIn: ACCESS_TTL_SEC });
+const tokenFor = id => jwt.sign({ uid: id }, SECRET, { expiresIn: '30d' });
+
+async function issueSession(req, res, userId, { persistent = true } = {}) {
+  const accessToken = accessTokenFor(userId);
+  const refreshRaw = crypto.randomBytes(48).toString('hex');
+  const refreshHash = hashToken(refreshRaw);
+  const familyId = crypto.randomUUID();
+  const now = db.nowSql();
+  const ttlDays = persistent ? REFRESH_PERSISTENT_DAYS : REFRESH_SESSION_DAYS;
+  const expiresAt = db.nowSql(ttlDays * DAY_MS);
+  const ua = String(req.get('user-agent') || '').slice(0, 240);
+
+  await db.insert(
+    'INSERT INTO refresh_tokens(user_id,token_hash,family_id,is_persistent,user_agent,expires_at,last_used_at,created_at) VALUES(?,?,?,?,?,?,?,?)',
+    [userId, refreshHash, familyId, persistent ? 1 : 0, ua, expiresAt, now, now]
+  );
+  setAuthCookies(req, res, accessToken, refreshRaw, persistent);
+  return accessToken;
+}
+
+async function rotateRefreshToken(req, res) {
+  const raw = req.cookies?.le_rt;
+  if (!raw || typeof raw !== 'string' || raw.length < 32) return null;
+
+  const tokenHash = hashToken(raw);
+  const rec = await db.get('SELECT * FROM refresh_tokens WHERE token_hash=?', [tokenHash]);
+  if (!rec) {
+    clearAuthCookies(req, res);
+    return null;
+  }
+
+  const now = db.nowSql();
+  if (rec.revoked_at) {
+    // Reuse of a rotated/revoked token detected -> revoke the entire token family.
+    await db.run('UPDATE refresh_tokens SET revoked_at=? WHERE family_id=? AND revoked_at IS NULL', [now, rec.family_id]);
+    clearAuthCookies(req, res);
+    return null;
+  }
+  if (rec.expires_at <= now) {
+    await db.run('UPDATE refresh_tokens SET revoked_at=? WHERE id=? AND revoked_at IS NULL', [now, rec.id]);
+    clearAuthCookies(req, res);
+    return null;
+  }
+
+  const user = await db.get('SELECT id FROM users WHERE id=?', [rec.user_id]);
+  if (!user) {
+    await db.run('UPDATE refresh_tokens SET revoked_at=? WHERE family_id=? AND revoked_at IS NULL', [now, rec.family_id]);
+    clearAuthCookies(req, res);
+    return null;
+  }
+
+  const persistent = Number(rec.is_persistent) !== 0;
+  const newRaw = crypto.randomBytes(48).toString('hex');
+  const newHash = hashToken(newRaw);
+  const ttlDays = persistent ? REFRESH_PERSISTENT_DAYS : REFRESH_SESSION_DAYS;
+  const nextExpires = db.nowSql(ttlDays * DAY_MS);
+  const ua = String(req.get('user-agent') || rec.user_agent || '').slice(0, 240);
+
+  const rotated = await db.transaction(async tx => {
+    const upd = await tx.run(
+      'UPDATE refresh_tokens SET revoked_at=?,replaced_by_hash=?,last_used_at=? WHERE id=? AND revoked_at IS NULL',
+      [now, newHash, now, rec.id]
+    );
+    if (!upd.changes) return false;
+    await tx.insert(
+      'INSERT INTO refresh_tokens(user_id,token_hash,family_id,is_persistent,user_agent,expires_at,last_used_at,created_at) VALUES(?,?,?,?,?,?,?,?)',
+      [user.id, newHash, rec.family_id, persistent ? 1 : 0, ua, nextExpires, now, now]
+    );
+    return true;
+  });
+
+  if (!rotated) {
+    clearAuthCookies(req, res);
+    return null;
+  }
+
+  const newAccess = accessTokenFor(user.id);
+  setAuthCookies(req, res, newAccess, newRaw, persistent);
+  return { uid: user.id, persistent };
+}
+
+function verifyCookieCsrf(req) {
+  const origin = req.get('origin');
+  const expectedHost = (req.get('x-forwarded-host') || req.get('host') || '').split(',')[0].trim().toLowerCase();
+  if (origin) {
+    try {
+      const parsed = new URL(origin);
+      if (!expectedHost || parsed.host.toLowerCase() !== expectedHost) return false;
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+  return req.get('x-requested-with') === 'XMLHttpRequest';
+}
+
 app.disable('x-powered-by');
 app.set('trust proxy', 1);
 app.use((req, res, next) => {
-  res.set({ 'X-Content-Type-Options': 'nosniff', 'X-Frame-Options': 'SAMEORIGIN', 'Referrer-Policy': 'strict-origin-when-cross-origin', 'Permissions-Policy': 'camera=(), geolocation=()' });
+  res.set({
+    'X-Content-Type-Options': 'nosniff',
+    'X-Frame-Options': 'SAMEORIGIN',
+    'Referrer-Policy': 'strict-origin-when-cross-origin',
+    'Permissions-Policy': 'camera=(), geolocation=()',
+  });
+  req.cookies = parseCookies(req);
   next();
 });
 app.use(express.json({ limit: '1mb' }));
+
 const hits = new Map();
 function rateLimit(limit, windowMs) {
   return (req, res, next) => {
@@ -267,36 +372,227 @@ function rateLimit(limit, windowMs) {
     const key = `${req.ip}:${req.path}`;
     let item = hits.get(key);
     if (!item || item.until < now) item = { count: 0, until: now + windowMs };
-    item.count += 1; hits.set(key, item);
+    item.count += 1;
+    hits.set(key, item);
     if (item.count > limit) return res.status(429).json({ error: 'محاولات كثيرة، يرجى الانتظار ثم المحاولة مجددًا.' });
     next();
   };
 }
-const wrap = fn => (req, res, next) => { try { const result = fn(req, res, next); if (result && typeof result.then === 'function') result.catch(next); } catch (error) { next(error); } };
-function auth(req, res, next) {
-  const header = req.get('authorization') || '';
-  if (!header.startsWith('Bearer ')) return res.status(401).json({ error: 'unauthorized' });
+
+const wrap = fn => (req, res, next) => {
   try {
-    const payload = jwt.verify(header.slice(7), SECRET);
-    if (!db.prepare('SELECT 1 FROM users WHERE id=?').get(payload.uid)) return res.status(401).json({ error: 'unauthorized' });
+    const result = fn(req, res, next);
+    if (result && typeof result.then === 'function') result.catch(next);
+  } catch (error) {
+    next(error);
+  }
+};
+
+app.use('/api', wrap(async (req, res, next) => {
+  await ready;
+  next();
+}));
+
+const auth = wrap(async (req, res, next) => {
+  const header = req.get('authorization') || '';
+  if (header.startsWith('Bearer ')) {
+    try {
+      const payload = jwt.verify(header.slice(7), SECRET);
+      if (!(await db.get('SELECT 1 FROM users WHERE id=?', [payload.uid]))) {
+        return res.status(401).json({ error: 'unauthorized' });
+      }
+      req.uid = payload.uid;
+      req.authVia = 'bearer';
+      return next();
+    } catch (_) {
+      return res.status(401).json({ error: 'unauthorized' });
+    }
+  }
+
+  const cookieAt = req.cookies?.le_at;
+  if (!cookieAt) return res.status(401).json({ error: 'unauthorized' });
+
+  if (['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method) && !verifyCookieCsrf(req)) {
+    return res.status(403).json({ error: 'forbidden' });
+  }
+
+  try {
+    const payload = jwt.verify(cookieAt, SECRET);
+    if (!(await db.get('SELECT 1 FROM users WHERE id=?', [payload.uid]))) {
+      return res.status(401).json({ error: 'unauthorized' });
+    }
     req.uid = payload.uid;
-    next();
-  } catch (_) { res.status(401).json({ error: 'unauthorized' }); }
-}
+    req.authVia = 'cookie';
+    return next();
+  } catch (_) {
+    return res.status(401).json({ error: 'unauthorized' });
+  }
+});
+
 function admin(req, res, next) {
   const provided = Buffer.from(req.get('x-admin-key') || '');
   const expected = Buffer.from(ADMIN);
-  if (provided.length !== expected.length || !crypto.timingSafeEqual(provided, expected)) return res.status(403).json({ error: 'forbidden' });
+  if (provided.length !== expected.length || !crypto.timingSafeEqual(provided, expected)) {
+    return res.status(403).json({ error: 'forbidden' });
+  }
   next();
 }
+
 function validLevel(value) { return LEVELS.includes(value); }
+function validTab(value) { return TABS.includes(value); }
 function validKey(value) { return typeof value === 'string' && /^[a-z0-9][a-z0-9_-]{1,49}$/i.test(value); }
 function validateWords(words) {
   return Array.isArray(words) && words.length <= 200 && words.every(w => Array.isArray(w) && typeof w[0] === 'string' && w[0].trim() && typeof w[1] === 'string' && w[1].trim());
 }
-const tokenFor = id => jwt.sign({ uid: id }, SECRET, { expiresIn: '30d' });
 
-app.get('/api/health', (req, res) => res.json({ ok: true, database: 'in-memory', timestamp: new Date().toISOString() }));
+// ===== Progression & Persistent Progress Engine =====
+async function getUserProgression(userId, runner = db) {
+  const user = await runner.get(
+    'SELECT id,email,name,xp,streak,last_active,level,daily_goal,role,voice_gender,voice_speed,voice_accent FROM users WHERE id=?',
+    [userId]
+  );
+  if (!user) return null;
+
+  const topics = await runner.all('SELECT id,key,title,emoji,level,ord,objective FROM topics WHERE is_published=1 ORDER BY ord,id');
+  topics.sort((a, b) => (LEVELS.indexOf(a.level) - LEVELS.indexOf(b.level)) || (a.ord - b.ord) || (a.id - b.id));
+
+  const progressRows = await runner.all(
+    'SELECT t.key,t.level,p.stars,p.score,p.completed_at FROM progress p JOIN topics t ON t.id=p.topic_id WHERE p.user_id=?',
+    [userId]
+  );
+  const done = {};
+  const scores = {};
+  let highestDoneLvIdx = -1;
+  let scoreSum = 0;
+  let scoreCount = 0;
+
+  for (const row of progressRows) {
+    done[row.key] = Number(row.stars) || 3;
+    const sc = row.score == null ? 100 : Number(row.score);
+    scores[row.key] = sc;
+    scoreSum += sc;
+    scoreCount++;
+    const idx = LEVELS.indexOf(row.level);
+    if (idx > highestDoneLvIdx) highestDoneLvIdx = idx;
+  }
+
+  const byLevel = { A1: [], A2: [], B1: [], B2: [], C1: [], C2: [] };
+  const topicByKey = new Map();
+  for (const t of topics) {
+    topicByKey.set(t.key, t);
+    if (byLevel[t.level]) byLevel[t.level].push(t);
+  }
+
+  // Sequential level unlocking: level i+1 unlocks once all lessons in level i are completed.
+  let seqUnlockedIdx = 0;
+  for (let i = 0; i < LEVELS.length - 1; i++) {
+    const arr = byLevel[LEVELS[i]];
+    if (arr.length > 0 && arr.every(t => Boolean(done[t.key]))) {
+      seqUnlockedIdx = i + 1;
+    } else {
+      break;
+    }
+  }
+  const storedUserLevelIdx = Math.max(0, LEVELS.indexOf(user.level || 'A1'));
+  const unlockedLevelIdx = Math.max(seqUnlockedIdx, highestDoneLvIdx, storedUserLevelIdx);
+  const unlockedLevel = LEVELS[unlockedLevelIdx] || 'A1';
+
+  const nextLessonByLevel = {};
+  const unlockedKeys = new Set();
+  for (let li = 0; li <= unlockedLevelIdx; li++) {
+    const lv = LEVELS[li];
+    const arr = byLevel[lv] || [];
+    let firstTodoIdx = arr.findIndex(t => !done[t.key]);
+    if (firstTodoIdx === -1) firstTodoIdx = arr.length - 1;
+    nextLessonByLevel[lv] = arr[firstTodoIdx]?.key || '';
+    arr.forEach((t, idx) => {
+      if (done[t.key] || idx <= firstTodoIdx) unlockedKeys.add(t.key);
+    });
+  }
+
+  const stateRow = await runner.get('SELECT * FROM user_progress_state WHERE user_id=?', [userId]);
+  const rawCurLv = stateRow?.current_level || user.level || 'A1';
+  const curLvIdx = LEVELS.indexOf(rawCurLv);
+  const currentLevel = (curLvIdx >= 0 && curLvIdx <= unlockedLevelIdx) ? rawCurLv : unlockedLevel;
+  const currentTab = validTab(stateRow?.current_tab) ? stateRow.current_tab : 'learn';
+  const rawLessonKey = stateRow?.current_lesson_key || '';
+  const currentLessonKey = (rawLessonKey && topicByKey.has(rawLessonKey) && unlockedKeys.has(rawLessonKey))
+    ? rawLessonKey
+    : (nextLessonByLevel[currentLevel] || byLevel[currentLevel]?.[0]?.key || '');
+
+  const currentStepIndex = Math.max(0, Math.min(500, Number(stateRow?.current_step_index) || 0));
+  const completedLessonsCount = Object.keys(done).length;
+  const totalLessonsCount = topics.length;
+  const completionPct = totalLessonsCount ? Math.round((completedLessonsCount / totalLessonsCount) * 100) : 0;
+  const averageScore = scoreCount ? Math.round(scoreSum / scoreCount) : 0;
+
+  return {
+    user,
+    topics,
+    topicByKey,
+    byLevel,
+    done,
+    scores,
+    unlockedLevel,
+    unlockedLevelIdx,
+    unlockedKeys,
+    nextLessonByLevel,
+    currentLevel,
+    currentTab,
+    currentLessonKey,
+    currentStepIndex,
+    lastCompletedLessonKey: stateRow?.last_completed_lesson_key || '',
+    lastCompletedScore: stateRow?.last_completed_score == null ? null : Number(stateRow.last_completed_score),
+    lastCompletedAt: stateRow?.last_completed_at || null,
+    shadowLessonIdx: Math.max(0, Number(stateRow?.shadow_lesson_idx) || 0),
+    shadowWordIdx: Math.max(0, Number(stateRow?.shadow_word_idx) || 0),
+    completedLessonsCount,
+    totalLessonsCount,
+    completionPct,
+    averageScore,
+  };
+}
+
+async function upsertProgressState(runner, userId, patch) {
+  const now = db.nowSql();
+  await runner.run(
+    `INSERT INTO user_progress_state(
+      user_id,current_level,current_tab,current_lesson_key,current_step_index,
+      last_completed_lesson_key,last_completed_score,last_completed_at,
+      shadow_lesson_idx,shadow_word_idx,updated_at
+    ) VALUES(?,?,?,?,?,?,?,?,?,?,?)
+    ON CONFLICT(user_id) DO UPDATE SET
+      current_level=COALESCE(excluded.current_level,user_progress_state.current_level),
+      current_tab=COALESCE(excluded.current_tab,user_progress_state.current_tab),
+      current_lesson_key=COALESCE(excluded.current_lesson_key,user_progress_state.current_lesson_key),
+      current_step_index=COALESCE(excluded.current_step_index,user_progress_state.current_step_index),
+      last_completed_lesson_key=COALESCE(excluded.last_completed_lesson_key,user_progress_state.last_completed_lesson_key),
+      last_completed_score=COALESCE(excluded.last_completed_score,user_progress_state.last_completed_score),
+      last_completed_at=COALESCE(excluded.last_completed_at,user_progress_state.last_completed_at),
+      shadow_lesson_idx=COALESCE(excluded.shadow_lesson_idx,user_progress_state.shadow_lesson_idx),
+      shadow_word_idx=COALESCE(excluded.shadow_word_idx,user_progress_state.shadow_word_idx),
+      updated_at=excluded.updated_at`,
+    [
+      userId,
+      patch.currentLevel ?? 'A1',
+      patch.currentTab ?? 'learn',
+      patch.currentLessonKey ?? null,
+      patch.currentStepIndex ?? 0,
+      patch.lastCompletedLessonKey ?? null,
+      patch.lastCompletedScore ?? null,
+      patch.lastCompletedAt ?? null,
+      patch.shadowLessonIdx ?? 0,
+      patch.shadowWordIdx ?? 0,
+      now,
+    ]
+  );
+}
+
+app.get('/api/health', wrap(async (req, res) => {
+  await ready;
+  res.json({ ok: true, database: db.engine, timestamp: new Date().toISOString() });
+}));
+
 app.get('/api/auth/config', (req, res) => {
   const enabled = Boolean(FIREBASE_CONFIG?.apiKey && FIREBASE_CONFIG?.authDomain && FIREBASE_CONFIG?.projectId);
   res.json({
@@ -306,11 +602,41 @@ app.get('/api/auth/config', (req, res) => {
       authDomain: FIREBASE_CONFIG.authDomain,
       projectId: FIREBASE_CONFIG.projectId,
       appId: FIREBASE_CONFIG.appId || '',
+      firestoreDatabaseId: FIREBASE_CONFIG.firestoreDatabaseId || '',
     } : null,
   });
 });
-app.post('/api/register', rateLimit(20, 15 * 60 * 1000), wrap((req, res) => {
-  const { email, password, confirmPassword, name, level, dailyGoal } = req.body || {};
+
+app.get('/api/auth/session', wrap(async (req, res) => {
+  const at = req.cookies?.le_at;
+  if (at) {
+    try {
+      const payload = jwt.verify(at, SECRET);
+      const user = await db.get('SELECT id FROM users WHERE id=?', [payload.uid]);
+      if (user) {
+        return res.json({ authenticated: true, userId: user.id, restored: false });
+      }
+    } catch (_) {}
+  }
+
+  if (req.cookies?.le_rt) {
+    const refreshed = await rotateRefreshToken(req, res);
+    if (refreshed) {
+      return res.json({ authenticated: true, userId: refreshed.uid, restored: true, persistent: refreshed.persistent });
+    }
+  }
+  res.json({ authenticated: false });
+}));
+
+app.post('/api/auth/refresh', rateLimit(60, 15 * 60 * 1000), wrap(async (req, res) => {
+  if (!verifyCookieCsrf(req)) return res.status(403).json({ error: 'forbidden' });
+  const refreshed = await rotateRefreshToken(req, res);
+  if (!refreshed) return res.status(401).json({ error: 'unauthorized' });
+  res.json({ ok: true, userId: refreshed.uid, persistent: refreshed.persistent });
+}));
+
+app.post('/api/register', rateLimit(20, 15 * 60 * 1000), wrap(async (req, res) => {
+  const { email, password, confirmPassword, name, level, dailyGoal, remember } = req.body || {};
   const normalized = typeof email === 'string' ? email.trim().toLowerCase() : '';
   if (!normalized || !/^\S+@\S+\.\S+$/.test(normalized)) return res.status(400).json({ error: 'يرجى إدخال بريد إلكتروني صحيح.' });
   if (typeof password !== 'string' || password.length < 8 || password.length > 200) return res.status(400).json({ error: 'يجب أن تتكون كلمة المرور من 8 أحرف على الأقل.' });
@@ -318,66 +644,86 @@ app.post('/api/register', rateLimit(20, 15 * 60 * 1000), wrap((req, res) => {
   if (level && !validLevel(level)) return res.status(400).json({ error: 'المستوى غير صالح.' });
   const goal = [5, 10, 15].includes(Number(dailyGoal)) ? Number(dailyGoal) : 10;
   const cleanName = typeof name === 'string' ? name.trim().slice(0, 80) : '';
+  const initialLevel = 'A1';
+
   try {
-    const result = db.prepare('INSERT INTO users(email,password_hash,name,level,daily_goal,google_id,auth_provider) VALUES(?,?,?,?,?,?,?)')
-      .run(normalized, bcrypt.hashSync(password, 12), cleanName || normalized.split('@')[0], level || 'A1', goal, null, 'local');
-    res.status(201).json({ token: tokenFor(result.lastInsertRowid) });
+    const result = await db.insert(
+      'INSERT INTO users(email,password_hash,name,level,daily_goal,google_id,auth_provider,created_at) VALUES(?,?,?,?,?,?,?,?)',
+      [normalized, bcrypt.hashSync(password, 12), cleanName || normalized.split('@')[0], initialLevel, goal, null, 'local', db.nowSql()]
+    );
+    await upsertProgressState(db, result.lastInsertRowid, { currentLevel: initialLevel, currentTab: 'learn', currentStepIndex: 0 });
+    await issueSession(req, res, result.lastInsertRowid, { persistent: remember !== false });
+    res.status(201).json({ ok: true, token: tokenFor(result.lastInsertRowid), userId: result.lastInsertRowid });
   } catch (error) {
-    if (error.code === 'SQLITE_CONSTRAINT_UNIQUE') return res.status(409).json({ error: 'البريد الإلكتروني مسجّل مسبقًا.' });
+    if (db.isUniqueViolation(error)) return res.status(409).json({ error: 'البريد الإلكتروني مسجّل مسبقًا.' });
     throw error;
   }
 }));
-app.post('/api/login', rateLimit(20, 15 * 60 * 1000), wrap((req, res) => {
+
+app.post('/api/login', rateLimit(20, 15 * 60 * 1000), wrap(async (req, res) => {
   const email = typeof req.body?.email === 'string' ? req.body.email.trim().toLowerCase() : '';
   const password = typeof req.body?.password === 'string' ? req.body.password : '';
+  const remember = req.body?.remember !== false;
   if (!email || !password) return res.status(400).json({ error: 'يرجى إدخال البريد الإلكتروني وكلمة المرور.' });
   if (!/^\S+@\S+\.\S+$/.test(email)) return res.status(400).json({ error: 'يرجى إدخال بريد إلكتروني صحيح.' });
-  const user = db.prepare('SELECT id,password_hash,auth_provider FROM users WHERE email=?').get(email);
+  const user = await db.get('SELECT id,password_hash,auth_provider FROM users WHERE email=?', [email]);
   if (!user) return res.status(401).json({ error: 'البريد الإلكتروني أو كلمة المرور غير صحيحة.' });
   if (!user.password_hash) {
     return res.status(401).json({ error: 'هذا الحساب مسجّل عبر Google. استخدم زر "تسجيل الدخول بحساب Google" أو أعد تعيين كلمة المرور.' });
   }
   if (!bcrypt.compareSync(password, user.password_hash)) return res.status(401).json({ error: 'البريد الإلكتروني أو كلمة المرور غير صحيحة.' });
-  res.json({ token: tokenFor(user.id) });
+  await issueSession(req, res, user.id, { persistent: remember });
+  res.json({ ok: true, token: tokenFor(user.id), userId: user.id });
 }));
+
 app.post('/api/auth/google', rateLimit(20, 15 * 60 * 1000), wrap(async (req, res) => {
   const idToken = req.body?.idToken;
+  const remember = req.body?.remember !== false;
   const verified = await verifyFirebaseIdToken(idToken);
   const displayName = verified.name || verified.email.split('@')[0];
 
-  let user = db.prepare('SELECT id,email,name,password_hash,google_id,auth_provider FROM users WHERE google_id=?').get(verified.googleId);
+  let user = await db.get('SELECT id,email,name,password_hash,google_id,auth_provider FROM users WHERE google_id=?', [verified.googleId]);
   if (!user) {
-    user = db.prepare('SELECT id,email,name,password_hash,google_id,auth_provider FROM users WHERE email=?').get(verified.email);
+    user = await db.get('SELECT id,email,name,password_hash,google_id,auth_provider FROM users WHERE email=?', [verified.email]);
   }
   if (user) {
     if (user.google_id && user.google_id !== verified.googleId) {
       return res.status(409).json({ error: 'هذا البريد مرتبط بحساب Google مختلف.' });
     }
     const nextProvider = user.password_hash ? 'both' : 'google';
-    db.prepare("UPDATE users SET google_id=?,auth_provider=?,name=COALESCE(NULLIF(name,''),?) WHERE id=?")
-      .run(verified.googleId, nextProvider, displayName, user.id);
-    return res.json({ token: tokenFor(user.id), isNew: false });
+    await db.run(
+      "UPDATE users SET google_id=?,auth_provider=?,name=COALESCE(NULLIF(name,''),?) WHERE id=?",
+      [verified.googleId, nextProvider, displayName, user.id]
+    );
+    await issueSession(req, res, user.id, { persistent: remember });
+    return res.json({ ok: true, token: tokenFor(user.id), userId: user.id, isNew: false });
   }
 
-  const created = db.prepare('INSERT INTO users(email,password_hash,name,level,daily_goal,google_id,auth_provider) VALUES(?,?,?,?,?,?,?)')
-    .run(verified.email, null, displayName, 'A1', 10, verified.googleId, 'google');
-  res.json({ token: tokenFor(created.lastInsertRowid), isNew: true });
+  const created = await db.insert(
+    'INSERT INTO users(email,password_hash,name,level,daily_goal,google_id,auth_provider,created_at) VALUES(?,?,?,?,?,?,?,?)',
+    [verified.email, null, displayName, 'A1', 10, verified.googleId, 'google', db.nowSql()]
+  );
+  await upsertProgressState(db, created.lastInsertRowid, { currentLevel: 'A1', currentTab: 'learn', currentStepIndex: 0 });
+  await issueSession(req, res, created.lastInsertRowid, { persistent: remember });
+  res.json({ ok: true, token: tokenFor(created.lastInsertRowid), userId: created.lastInsertRowid, isNew: true });
 }));
+
 app.post('/api/forgot-password', rateLimit(8, 15 * 60 * 1000), wrap(async (req, res) => {
   const email = typeof req.body?.email === 'string' ? req.body.email.trim().toLowerCase() : '';
   if (!/^\S+@\S+\.\S+$/.test(email)) return res.status(400).json({ error: 'يرجى إدخال بريد إلكتروني صحيح.' });
-  const user = db.prepare('SELECT id,email,name,password_hash,google_id,auth_provider FROM users WHERE email=?').get(email);
+  const user = await db.get('SELECT id,email,name,password_hash,google_id,auth_provider FROM users WHERE email=?', [email]);
   if (user) {
     const rawToken = crypto.randomBytes(32).toString('hex');
-    const tokenHash = crypto.createHash('sha256').update(rawToken).digest('hex');
-    const expiresAt = new Date(Date.now() + 15 * 60 * 1000).toISOString().replace('T', ' ').slice(0, 19);
-    db.prepare('INSERT INTO password_resets(user_id,token_hash,expires_at) VALUES(?,?,?)').run(user.id, tokenHash, expiresAt);
+    const tokenHash = hashToken(rawToken);
+    const expiresAt = db.nowSql(15 * 60 * 1000);
+    await db.insert('INSERT INTO password_resets(user_id,token_hash,expires_at,created_at) VALUES(?,?,?,?)', [user.id, tokenHash, expiresAt, db.nowSql()]);
     const origin = `${req.protocol}://${req.get('host')}`;
     await dispatchPasswordResetEmail(user.email, user.name, rawToken, origin).catch(() => false);
   }
   res.json({ ok: true, message: 'إذا كان البريد الإلكتروني مسجلاً لدينا، ستصلك رسالة لإعادة تعيين كلمة المرور خلال دقائق.' });
 }));
-app.post('/api/reset-password', rateLimit(10, 15 * 60 * 1000), wrap((req, res) => {
+
+app.post('/api/reset-password', rateLimit(10, 15 * 60 * 1000), wrap(async (req, res) => {
   const token = typeof req.body?.token === 'string' ? req.body.token.trim() : '';
   const password = typeof req.body?.password === 'string' ? req.body.password : '';
   const confirmPassword = req.body?.confirmPassword;
@@ -385,75 +731,125 @@ app.post('/api/reset-password', rateLimit(10, 15 * 60 * 1000), wrap((req, res) =
   if (password.length < 8 || password.length > 200) return res.status(400).json({ error: 'يجب أن تتكون كلمة المرور من 8 أحرف على الأقل.' });
   if (confirmPassword !== undefined && confirmPassword !== password) return res.status(400).json({ error: 'كلمتا المرور غير متطابقتين.' });
 
-  const tokenHash = crypto.createHash('sha256').update(token).digest('hex');
-  const rec = db.prepare('SELECT id,user_id,expires_at,used_at FROM password_resets WHERE token_hash=?').get(tokenHash);
-  const nowSql = new Date().toISOString().replace('T', ' ').slice(0, 19);
+  const tokenHash = hashToken(token);
+  const rec = await db.get('SELECT id,user_id,expires_at,used_at FROM password_resets WHERE token_hash=?', [tokenHash]);
+  const nowSql = db.nowSql();
   if (!rec || rec.used_at || rec.expires_at <= nowSql) {
     return res.status(400).json({ error: 'رابط إعادة التعيين غير صالح أو منتهي الصلاحية.' });
   }
-  db.prepare('UPDATE users SET password_hash=? WHERE id=?').run(bcrypt.hashSync(password, 12), rec.user_id);
-  db.prepare('UPDATE password_resets SET used_at=CURRENT_TIMESTAMP WHERE id=?').run(rec.id);
+  await db.transaction(async tx => {
+    await tx.run('UPDATE users SET password_hash=? WHERE id=?', [bcrypt.hashSync(password, 12), rec.user_id]);
+    await tx.run('UPDATE password_resets SET used_at=? WHERE id=?', [nowSql, rec.id]);
+    await tx.run('UPDATE refresh_tokens SET revoked_at=? WHERE user_id=? AND revoked_at IS NULL', [nowSql, rec.user_id]);
+  });
+  clearAuthCookies(req, res);
   res.json({ ok: true, message: 'تم تحديث كلمة المرور بنجاح. يمكنك تسجيل الدخول الآن.' });
 }));
-app.post('/api/logout', auth, (req, res) => res.json({ ok: true })); // JWT is stateless; the client discards it.
 
-app.get('/api/course', auth, wrap((req, res) => {
-  const user = db.prepare('SELECT level FROM users WHERE id=?').get(req.uid);
+app.post('/api/logout', wrap(async (req, res) => {
+  if ((req.cookies?.le_at || req.cookies?.le_rt) && !verifyCookieCsrf(req)) {
+    return res.status(403).json({ error: 'forbidden' });
+  }
+  const rt = req.cookies?.le_rt;
+  if (rt && typeof rt === 'string') {
+    const rec = await db.get('SELECT family_id FROM refresh_tokens WHERE token_hash=?', [hashToken(rt)]);
+    if (rec?.family_id) {
+      await db.run('UPDATE refresh_tokens SET revoked_at=? WHERE family_id=? AND revoked_at IS NULL', [db.nowSql(), rec.family_id]);
+    }
+  }
+  clearAuthCookies(req, res);
+  res.json({ ok: true });
+}));
+
+app.get('/api/course', auth, wrap(async (req, res) => {
+  const prog = await getUserProgression(req.uid);
   const topics = {};
-  const rows = db.prepare('SELECT * FROM topics WHERE is_published=1 ORDER BY ord,id').all();
-  rows.sort((a, b) => (LEVELS.indexOf(a.level) - LEVELS.indexOf(b.level)) || (a.ord - b.ord) || (a.id - b.id));
   const wordsByTopic = new Map();
-  for (const w of db.prepare('SELECT topic_id,id,en,ar,def_ar,emoji,sent_en,sent_ar,audio_url FROM words ORDER BY ord,id').all()) {
+  const wordRows = await db.all('SELECT topic_id,id,en,ar,def_ar,emoji,sent_en,sent_ar,audio_url FROM words ORDER BY ord,id');
+  for (const w of wordRows) {
     let arr = wordsByTopic.get(w.topic_id);
     if (!arr) { arr = []; wordsByTopic.set(w.topic_id, arr); }
     arr.push([w.en, w.ar, w.def_ar, w.emoji, w.sent_en, w.sent_ar, w.audio_url, w.id]);
   }
-  const byLevel = { A1: [], A2: [], B1: [], B2: [], C1: [], C2: [] };
-  for (const topic of rows) {
+  const byLevelKeys = { A1: [], A2: [], B1: [], B2: [], C1: [], C2: [] };
+  for (const topic of prog.topics) {
     const w = wordsByTopic.get(topic.id) || [];
     topics[topic.key] = { id: topic.id, t: topic.title, e: topic.emoji, level: topic.level, objective: topic.objective || '', w };
-    if (byLevel[topic.level]) byLevel[topic.level].push(topic.key);
+    if (byLevelKeys[topic.level]) byLevelKeys[topic.level].push(topic.key);
   }
   const daySlot = Math.floor(Date.now() / DAY_MS);
   const dailyByLevel = {};
   for (const lv of LEVELS) {
-    const arr = byLevel[lv];
+    const arr = byLevelKeys[lv];
     dailyByLevel[lv] = arr.length ? arr[daySlot % arr.length] : '';
   }
-  const activeLv = user?.level || 'A1';
+  const activeLv = prog.currentLevel || 'A1';
   const dailyKey = dailyByLevel[activeLv] || Object.keys(topics)[0] || '';
-  const due = db.prepare("SELECT COUNT(*) AS n FROM user_word_reviews WHERE user_id=? AND due_at<=datetime('now')").get(req.uid).n;
-  res.json({ topics, today: dailyKey, dailyByLevel, level: activeLv, dueReviews: due });
+  const due = Number((await db.get('SELECT COUNT(*) AS n FROM user_word_reviews WHERE user_id=? AND due_at<=?', [req.uid, db.nowSql()]))?.n || 0);
+  res.json({ topics, today: dailyKey, dailyByLevel, level: activeLv, unlockedLevel: prog.unlockedLevel, dueReviews: due });
 }));
-app.get('/api/me', auth, wrap((req, res) => {
-  const user = db.prepare('SELECT name,xp,streak,last_active,level,daily_goal,role,voice_gender,voice_speed,voice_accent FROM users WHERE id=?').get(req.uid);
+
+async function buildMePayload(userId, runner = db) {
+  const prog = await getUserProgression(userId, runner);
+  const user = prog.user;
   const y = new Date(Date.now() - DAY_MS).toISOString().slice(0, 10);
-  const streak = user.last_active === today() || user.last_active === y ? user.streak : 0;
-  const done = {};
-  db.prepare('SELECT t.key,p.stars FROM progress p JOIN topics t ON t.id=p.topic_id WHERE p.user_id=?').all(req.uid).forEach(row => done[row.key] = row.stars);
-  const savedRows = db.prepare('SELECT w.en,w.ar,w.def_ar,w.emoji,w.sent_en,w.sent_ar FROM saved_words sw JOIN words w ON w.id=sw.word_id WHERE sw.user_id=? ORDER BY sw.created_at DESC').all(req.uid);
+  const streak = user.last_active === today() || user.last_active === y ? Number(user.streak || 0) : 0;
+  const savedRows = await runner.all(
+    'SELECT w.en,w.ar,w.def_ar,w.emoji,w.sent_en,w.sent_ar FROM saved_words sw JOIN words w ON w.id=sw.word_id WHERE sw.user_id=? ORDER BY sw.created_at DESC',
+    [userId]
+  );
   const saved = savedRows.map(row => [row.en, row.ar]);
-  const review = db.prepare('SELECT COUNT(*) AS n FROM user_word_reviews WHERE user_id=? AND due_at<=datetime(\'now\')').get(req.uid).n;
-  res.json({
+  const review = Number((await runner.get('SELECT COUNT(*) AS n FROM user_word_reviews WHERE user_id=? AND due_at<=?', [userId, db.nowSql()]))?.n || 0);
+
+  return {
+    userId: user.id,
     name: user.name,
-    xp: user.xp,
+    xp: Number(user.xp || 0),
     streak,
-    done,
+    done: prog.done,
+    scores: prog.scores,
     saved,
     savedDetails: savedRows,
-    level: user.level,
-    dailyGoal: user.daily_goal,
+    level: prog.currentLevel,
+    currentLevel: prog.currentLevel,
+    unlockedLevel: prog.unlockedLevel,
+    unlockedLevelIdx: prog.unlockedLevelIdx,
+    currentTab: prog.currentTab,
+    currentLessonKey: prog.currentLessonKey,
+    currentStepIndex: prog.currentStepIndex,
+    lastCompletedLessonKey: prog.lastCompletedLessonKey,
+    lastCompletedScore: prog.lastCompletedScore,
+    lastCompletedAt: prog.lastCompletedAt,
+    shadowLessonIdx: prog.shadowLessonIdx,
+    shadowWordIdx: prog.shadowWordIdx,
+    completedLessonsCount: prog.completedLessonsCount,
+    totalLessonsCount: prog.totalLessonsCount,
+    completionPct: prog.completionPct,
+    averageScore: prog.averageScore,
+    nextLessonByLevel: prog.nextLessonByLevel,
+    dailyGoal: Number(user.daily_goal || 10),
     role: user.role,
     dueReviews: review,
     voiceGender: user.voice_gender === 'male' ? 'male' : 'female',
     voiceSpeed: Number(user.voice_speed) || 1.0,
     voiceAccent: user.voice_accent === 'en-GB' ? 'en-GB' : 'en-US',
-  });
+  };
+}
+
+app.get('/api/me', auth, wrap(async (req, res) => {
+  res.json(await buildMePayload(req.uid));
 }));
-app.patch('/api/me', auth, wrap((req, res) => {
+
+app.patch('/api/me', auth, wrap(async (req, res) => {
   const { level, dailyGoal, name, voiceGender, voiceSpeed, voiceAccent } = req.body || {};
-  if (level !== undefined && !validLevel(level)) return res.status(400).json({ error: 'المستوى غير صالح.' });
-  if (dailyGoal !== undefined && ![5,10,15].includes(Number(dailyGoal))) return res.status(400).json({ error: 'الهدف اليومي يجب أن يكون 5 أو 10 أو 15 دقيقة.' });
+  if (level !== undefined) {
+    if (!validLevel(level)) return res.status(400).json({ error: 'المستوى غير صالح.' });
+    const prog = await getUserProgression(req.uid);
+    if (LEVELS.indexOf(level) > prog.unlockedLevelIdx) {
+      return res.status(403).json({ error: 'لا يمكنك فتح هذا المستوى قبل إكمال المستوى السابق.' });
+    }
+  }
+  if (dailyGoal !== undefined && ![5, 10, 15].includes(Number(dailyGoal))) return res.status(400).json({ error: 'الهدف اليومي يجب أن يكون 5 أو 10 أو 15 دقيقة.' });
   if (name !== undefined && (typeof name !== 'string' || !name.trim() || name.length > 80)) return res.status(400).json({ error: 'الاسم غير صالح.' });
   if (voiceGender !== undefined && !['female', 'male'].includes(voiceGender)) return res.status(400).json({ error: 'اختيار الصوت يجب أن يكون female أو male.' });
   if (voiceAccent !== undefined && !['en-US', 'en-GB'].includes(voiceAccent)) return res.status(400).json({ error: 'اختيار اللهجة غير صالح.' });
@@ -463,14 +859,197 @@ app.patch('/api/me', auth, wrap((req, res) => {
     if (!Number.isFinite(num) || num < 0.5 || num > 1.5) return res.status(400).json({ error: 'سرعة النطق يجب أن تكون بين 0.5 و 1.5.' });
     speedVal = Math.round(num * 100) / 100;
   }
-  db.prepare('UPDATE users SET level=COALESCE(?,level),daily_goal=COALESCE(?,daily_goal),name=COALESCE(?,name),voice_gender=COALESCE(?,voice_gender),voice_speed=COALESCE(?,voice_speed),voice_accent=COALESCE(?,voice_accent) WHERE id=?')
-    .run(level || null, dailyGoal === undefined ? null : Number(dailyGoal), name === undefined ? null : name.trim(), voiceGender || null, speedVal, voiceAccent || null, req.uid);
+  await db.run(
+    'UPDATE users SET level=COALESCE(?,level),daily_goal=COALESCE(?,daily_goal),name=COALESCE(?,name),voice_gender=COALESCE(?,voice_gender),voice_speed=COALESCE(?,voice_speed),voice_accent=COALESCE(?,voice_accent) WHERE id=?',
+    [level || null, dailyGoal === undefined ? null : Number(dailyGoal), name === undefined ? null : name.trim(), voiceGender || null, speedVal, voiceAccent || null, req.uid]
+  );
+  if (level) {
+    await upsertProgressState(db, req.uid, { currentLevel: level });
+  }
   res.json({ ok: true });
 }));
+
+app.put('/api/progress/state', auth, wrap(async (req, res) => {
+  const { currentLevel, currentTab, currentLessonKey, currentStepIndex, shadowLessonIdx, shadowWordIdx } = req.body || {};
+  const prog = await getUserProgression(req.uid);
+
+  const patch = {};
+  if (currentLevel !== undefined) {
+    if (!validLevel(currentLevel)) return res.status(400).json({ error: 'المستوى غير صالح.' });
+    if (LEVELS.indexOf(currentLevel) > prog.unlockedLevelIdx) {
+      return res.status(403).json({ error: 'هذا المستوى مقفل حتى إكمال المستوى السابق.' });
+    }
+    patch.currentLevel = currentLevel;
+  } else {
+    patch.currentLevel = prog.currentLevel;
+  }
+
+  if (currentTab !== undefined) {
+    if (!validTab(currentTab)) return res.status(400).json({ error: 'التبويب غير صالح.' });
+    patch.currentTab = currentTab;
+  } else {
+    patch.currentTab = prog.currentTab;
+  }
+
+  if (currentLessonKey !== undefined) {
+    if (currentLessonKey !== '' && currentLessonKey !== null) {
+      if (!prog.topicByKey.has(currentLessonKey)) return res.status(404).json({ error: 'الدرس غير موجود.' });
+      if (!prog.unlockedKeys.has(currentLessonKey)) {
+        return res.status(403).json({ error: 'هذا الدرس مقفل حتى إكمال الدروس السابقة.' });
+      }
+    }
+    patch.currentLessonKey = currentLessonKey || '';
+  } else {
+    patch.currentLessonKey = prog.currentLessonKey;
+  }
+
+  if (currentStepIndex !== undefined) {
+    const stepNum = Math.trunc(Number(currentStepIndex));
+    if (!Number.isFinite(stepNum) || stepNum < 0 || stepNum > 500) return res.status(400).json({ error: 'رقم الخطوة غير صالح.' });
+    patch.currentStepIndex = stepNum;
+  } else {
+    patch.currentStepIndex = prog.currentStepIndex;
+  }
+
+  patch.shadowLessonIdx = shadowLessonIdx !== undefined ? Math.max(0, Math.min(500, Math.trunc(Number(shadowLessonIdx) || 0))) : prog.shadowLessonIdx;
+  patch.shadowWordIdx = shadowWordIdx !== undefined ? Math.max(0, Math.min(500, Math.trunc(Number(shadowWordIdx) || 0))) : prog.shadowWordIdx;
+
+  await upsertProgressState(db, req.uid, patch);
+  if (patch.currentLevel && patch.currentLevel !== prog.user.level) {
+    await db.run('UPDATE users SET level=? WHERE id=?', [patch.currentLevel, req.uid]);
+  }
+  res.json({ ok: true, state: patch });
+}));
+
+async function completeLessonForUser(userId, lessonKey, rawScore, rawAttemptId) {
+  const prog = await getUserProgression(userId);
+  const topic = prog.topicByKey.get(lessonKey);
+  if (!topic) {
+    const err = new Error('الدرس غير موجود.');
+    err.status = 404;
+    throw err;
+  }
+  if (!prog.unlockedKeys.has(topic.key)) {
+    const err = new Error('يرجى إكمال الدروس السابقة بالترتيب قبل هذا الدرس.');
+    err.status = 403;
+    throw err;
+  }
+
+  const attemptKey = String(rawAttemptId || crypto.randomUUID()).slice(0, 80);
+  const score = Math.max(0, Math.min(100, Math.round(Number(rawScore) || 100)));
+  const day = today();
+  const y = new Date(Date.now() - DAY_MS).toISOString().slice(0, 10);
+  const streak = prog.user.last_active === day
+    ? Number(prog.user.streak || 0)
+    : (prog.user.last_active === y ? Number(prog.user.streak || 0) + 1 : 1);
+  const wordCount = Number((await db.get('SELECT COUNT(*) AS n FROM words WHERE topic_id=?', [topic.id]))?.n || 0);
+  const gain = Math.max(5, wordCount * 2);
+  let awarded = 0;
+
+  const now = db.nowSql();
+  await db.transaction(async tx => {
+    const attempt = await tx.run(
+      'INSERT INTO lesson_attempts(user_id,topic_id,completed_date,attempt_key,score,created_at) VALUES(?,?,?,?,?,?) ON CONFLICT(user_id,topic_id,completed_date) DO NOTHING',
+      [userId, topic.id, day, attemptKey, score, now]
+    );
+    if (attempt.changes) {
+      awarded = gain;
+      await tx.run(
+        'INSERT INTO progress(user_id,topic_id,stars,score,completed_at) VALUES(?,?,3,?,?) ON CONFLICT(user_id,topic_id) DO UPDATE SET stars=CASE WHEN progress.stars>3 THEN progress.stars ELSE 3 END, score=CASE WHEN excluded.score>progress.score THEN excluded.score ELSE progress.score END, completed_at=excluded.completed_at',
+        [userId, topic.id, score, now]
+      );
+      if (awarded) {
+        await tx.insert('INSERT INTO xp_events(user_id,amount,source,created_at) VALUES(?,?,?,?)', [userId, awarded, 'lesson:' + lessonKey, now]);
+      }
+      await tx.run('UPDATE users SET xp=xp+?,streak=?,last_active=? WHERE id=?', [awarded, streak, day, userId]);
+    } else {
+      await tx.run(
+        'INSERT INTO progress(user_id,topic_id,stars,score,completed_at) VALUES(?,?,3,?,?) ON CONFLICT(user_id,topic_id) DO UPDATE SET stars=CASE WHEN progress.stars>3 THEN progress.stars ELSE 3 END, score=CASE WHEN excluded.score>progress.score THEN excluded.score ELSE progress.score END, completed_at=excluded.completed_at',
+        [userId, topic.id, score, now]
+      );
+    }
+  });
+
+  // Compute updated progression after commit to advance checkpoint cleanly
+  const after = await getUserProgression(userId);
+  const levelTopics = after.byLevel[topic.level] || [];
+  const nextInLevel = levelTopics.find(t => !after.done[t.key])?.key || '';
+  let nextLevel = topic.level;
+  let nextLessonKey = nextInLevel;
+  if (!nextLessonKey) {
+    const lvIdx = LEVELS.indexOf(topic.level);
+    if (lvIdx >= 0 && lvIdx < LEVELS.length - 1 && after.unlockedLevelIdx > lvIdx) {
+      nextLevel = LEVELS[lvIdx + 1];
+      nextLessonKey = after.nextLessonByLevel[nextLevel] || after.byLevel[nextLevel]?.[0]?.key || topic.key;
+    } else {
+      nextLessonKey = topic.key;
+    }
+  }
+  await upsertProgressState(db, userId, {
+    currentLevel: nextLevel,
+    currentTab: 'learn',
+    currentLessonKey: nextLessonKey,
+    currentStepIndex: 0,
+    lastCompletedLessonKey: lessonKey,
+    lastCompletedScore: score,
+    lastCompletedAt: now,
+  });
+  await db.run('UPDATE users SET level=? WHERE id=?', [nextLevel, userId]);
+
+  const updated = await db.get('SELECT xp,streak FROM users WHERE id=?', [userId]);
+  return {
+    xp: Number(updated.xp || 0),
+    streak: Number(updated.streak || 0),
+    gained: awarded,
+    me: await buildMePayload(userId),
+  };
+}
+
+app.post('/api/lessons/:key/complete', auth, wrap(async (req, res) => {
+  const result = await completeLessonForUser(req.uid, req.params.key, req.body?.score, req.body?.attemptId);
+  res.json(result);
+}));
+
+app.post('/api/progress/sync', auth, wrap(async (req, res) => {
+  const { completions, state } = req.body || {};
+  if (Array.isArray(completions)) {
+    for (const item of completions.slice(0, 50)) {
+      if (!item || typeof item.lessonKey !== 'string') continue;
+      try {
+        await completeLessonForUser(req.uid, item.lessonKey, item.score, item.attemptId);
+      } catch (_) {}
+    }
+  }
+  if (state && typeof state === 'object') {
+    const prog = await getUserProgression(req.uid);
+    const patch = {};
+    if (validLevel(state.currentLevel) && LEVELS.indexOf(state.currentLevel) <= prog.unlockedLevelIdx) {
+      patch.currentLevel = state.currentLevel;
+    }
+    if (validTab(state.currentTab)) patch.currentTab = state.currentTab;
+    if (typeof state.currentLessonKey === 'string' && prog.unlockedKeys.has(state.currentLessonKey)) {
+      patch.currentLessonKey = state.currentLessonKey;
+    }
+    if (state.currentStepIndex !== undefined) {
+      patch.currentStepIndex = Math.max(0, Math.min(500, Math.trunc(Number(state.currentStepIndex) || 0)));
+    }
+    if (state.shadowLessonIdx !== undefined) {
+      patch.shadowLessonIdx = Math.max(0, Math.min(500, Math.trunc(Number(state.shadowLessonIdx) || 0)));
+    }
+    if (state.shadowWordIdx !== undefined) {
+      patch.shadowWordIdx = Math.max(0, Math.min(500, Math.trunc(Number(state.shadowWordIdx) || 0)));
+    }
+    if (Object.keys(patch).length) {
+      await upsertProgressState(db, req.uid, patch);
+    }
+  }
+  res.json({ ok: true, me: await buildMePayload(req.uid) });
+}));
+
 async function handleTts(req, res) {
   const src = req.method === 'POST' ? (req.body || {}) : (req.query || {});
   const text = src.text;
-  const user = db.prepare('SELECT name,xp,streak,last_active,level,daily_goal,role,voice_gender,voice_speed,voice_accent FROM users WHERE id=?').get(req.uid);
+  const user = await db.get('SELECT voice_gender,voice_speed,voice_accent FROM users WHERE id=?', [req.uid]);
   const voice = src.voice || user?.voice_gender || 'female';
   const accent = src.accent || user?.voice_accent || 'en-US';
   const rate = src.rate !== undefined ? src.rate : (user?.voice_speed ?? 1.0);
@@ -485,178 +1064,257 @@ async function handleTts(req, res) {
 }
 app.get('/api/tts', auth, rateLimit(300, 60 * 1000), wrap(handleTts));
 app.post('/api/tts', auth, rateLimit(300, 60 * 1000), wrap(handleTts));
-const DIALOGUES = require('./dialogues');
+
 app.get('/api/dialogues', auth, (req, res) => {
   const level = req.query.level;
   if (level && validLevel(level)) return res.json({ dialogues: DIALOGUES[level] || [] });
   res.json({ dialogues: DIALOGUES });
 });
-app.get('/api/stats', auth, wrap((req, res) => {
-  const words = db.prepare('SELECT COUNT(DISTINCT word_id) AS n FROM user_word_reviews WHERE user_id=? AND mastery>=0.6').get(req.uid).n;
-  const lessons = db.prepare('SELECT COUNT(*) AS n FROM lesson_attempts WHERE user_id=?').get(req.uid).n;
-  const todayLessons = db.prepare('SELECT COUNT(*) AS n FROM lesson_attempts WHERE user_id=? AND completed_date=?').get(req.uid,today()).n;
+
+app.get('/api/stats', auth, wrap(async (req, res) => {
+  const words = Number((await db.get('SELECT COUNT(DISTINCT word_id) AS n FROM user_word_reviews WHERE user_id=? AND mastery>=0.6', [req.uid]))?.n || 0);
+  const lessons = Number((await db.get('SELECT COUNT(*) AS n FROM lesson_attempts WHERE user_id=?', [req.uid]))?.n || 0);
+  const todayLessons = Number((await db.get('SELECT COUNT(*) AS n FROM lesson_attempts WHERE user_id=? AND completed_date=?', [req.uid, today()]))?.n || 0);
   res.json({ wordsLearned: words, lessonsCompleted: lessons, lessonsToday: todayLessons });
 }));
-app.get('/api/lessons/today', auth, wrap((req,res) => {
-  const topics = db.prepare('SELECT key,title,level,emoji,objective FROM topics WHERE is_published=1 ORDER BY ord,id').all();
-  const user = db.prepare('SELECT level FROM users WHERE id=?').get(req.uid);
-  const eligible = topics.filter(t => LEVELS.indexOf(t.level) <= LEVELS.indexOf(user.level || 'A1'));
-  const topic = eligible.length ? eligible[Math.floor(Date.now()/DAY_MS)%eligible.length] : null;
+
+app.get('/api/lessons/today', auth, wrap(async (req, res) => {
+  const prog = await getUserProgression(req.uid);
+  const eligible = prog.topics.filter(t => LEVELS.indexOf(t.level) <= prog.unlockedLevelIdx);
+  const topic = eligible.length ? eligible[Math.floor(Date.now() / DAY_MS) % eligible.length] : null;
   res.json({ lesson: topic || null });
 }));
-app.post('/api/lessons/:key/complete', auth, wrap((req,res) => {
-  const topic = db.prepare('SELECT id FROM topics WHERE key=? AND is_published=1').get(req.params.key);
-  if (!topic) return res.status(404).json({ error: 'الدرس غير موجود.' });
-  const attemptKey = String(req.body?.attemptId || crypto.randomUUID()).slice(0,80);
-  const score = Math.max(0,Math.min(100,Number(req.body?.score) || 100));
-  const user = db.prepare('SELECT xp,streak,last_active FROM users WHERE id=?').get(req.uid);
-  const day = today();
-  const y = new Date(Date.now()-DAY_MS).toISOString().slice(0,10);
-  const streak = user.last_active === day ? user.streak : user.last_active === y ? user.streak+1 : 1;
-  const wordCount = db.prepare('SELECT COUNT(*) AS n FROM words WHERE topic_id=?').get(topic.id).n;
-  const gain = Math.max(5, wordCount * 2);
-  let awarded = 0;
-  db.transaction(() => {
-    const attempt = db.prepare('INSERT OR IGNORE INTO lesson_attempts(user_id,topic_id,completed_date,attempt_key,score) VALUES(?,?,?,?,?)').run(req.uid,topic.id,day,attemptKey,score);
-    if (attempt.changes) {
-      awarded = db.prepare('SELECT changes() AS n').get().n ? gain : 0;
-      db.prepare('INSERT INTO progress(user_id,topic_id,stars,completed_at) VALUES(?,?,3,CURRENT_TIMESTAMP) ON CONFLICT(user_id,topic_id) DO UPDATE SET stars=MAX(progress.stars,excluded.stars),completed_at=CURRENT_TIMESTAMP').run(req.uid,topic.id);
-      if (awarded) db.prepare('INSERT INTO xp_events(user_id,amount,source) VALUES(?,?,?)').run(req.uid,awarded,'lesson:'+req.params.key);
-      db.prepare('UPDATE users SET xp=xp+?,streak=?,last_active=? WHERE id=?').run(awarded,streak,day,req.uid);
-    }
-  })();
-  const updated = db.prepare('SELECT xp,streak FROM users WHERE id=?').get(req.uid);
-  res.json({ xp:updated.xp,streak:updated.streak,gained:awarded });
-}));
-app.post('/api/saved', auth, wrap((req,res) => {
-  const { en,on } = req.body || {};
+
+app.post('/api/saved', auth, wrap(async (req, res) => {
+  const { en, on } = req.body || {};
   if (typeof en !== 'string') return res.status(400).json({ error: 'الكلمة مطلوبة.' });
-  const word = db.prepare('SELECT id FROM words WHERE en=? COLLATE NOCASE ORDER BY id LIMIT 1').get(en.trim());
+  const word = await db.get('SELECT id FROM words WHERE LOWER(en)=LOWER(?) ORDER BY id LIMIT 1', [en.trim()]);
   if (!word) return res.status(404).json({ error: 'الكلمة غير موجودة.' });
-  if (on) db.prepare('INSERT OR IGNORE INTO saved_words(user_id,word_id) VALUES(?,?)').run(req.uid,word.id);
-  else db.prepare('DELETE FROM saved_words WHERE user_id=? AND word_id=?').run(req.uid,word.id);
-  res.json({ ok:true });
+  if (on) {
+    await db.run('INSERT INTO saved_words(user_id,word_id,created_at) VALUES(?,?,?) ON CONFLICT(user_id,word_id) DO NOTHING', [req.uid, word.id, db.nowSql()]);
+  } else {
+    await db.run('DELETE FROM saved_words WHERE user_id=? AND word_id=?', [req.uid, word.id]);
+  }
+  res.json({ ok: true });
 }));
-app.get('/api/reviews', auth, wrap((req,res) => {
-  const rows = db.prepare(`SELECT w.id,w.en,w.ar,w.def_ar,w.emoji,w.sent_en,w.sent_ar,r.correct_count,r.wrong_count,r.mastery,r.due_at
-    FROM user_word_reviews r JOIN words w ON w.id=r.word_id WHERE r.user_id=? AND r.due_at<=datetime('now') ORDER BY r.due_at LIMIT 100`).all(req.uid);
-  res.json({ reviews:rows });
+
+app.get('/api/reviews', auth, wrap(async (req, res) => {
+  const rows = await db.all(
+    `SELECT w.id,w.en,w.ar,w.def_ar,w.emoji,w.sent_en,w.sent_ar,r.correct_count,r.wrong_count,r.mastery,r.due_at
+     FROM user_word_reviews r JOIN words w ON w.id=r.word_id WHERE r.user_id=? AND r.due_at<=? ORDER BY r.due_at LIMIT 100`,
+    [req.uid, db.nowSql()]
+  );
+  res.json({ reviews: rows });
 }));
-app.post('/api/reviews/:wordId', auth, wrap((req,res) => {
+
+app.post('/api/reviews/:wordId', auth, wrap(async (req, res) => {
   const id = Number(req.params.wordId);
   const correct = req.body?.correct;
-  if (!Number.isSafeInteger(id) || typeof correct !== 'boolean') return res.status(400).json({ error:'إجابة المراجعة غير صالحة.' });
-  if (!db.prepare('SELECT 1 FROM words WHERE id=?').get(id)) return res.status(404).json({ error:'الكلمة غير موجودة.' });
-  const current = db.prepare('SELECT interval_step,correct_count,wrong_count FROM user_word_reviews WHERE user_id=? AND word_id=?').get(req.uid,id) || {interval_step:0,correct_count:0,wrong_count:0};
-  const intervals = [1,3,7,14,30];
-  const step = correct ? Math.min(current.interval_step+1, intervals.length-1) : 0;
-  const dueDate = new Date(Date.now() + (correct ? intervals[step]*DAY_MS : 10*60*1000)).toISOString().replace('T',' ').slice(0,19);
-  const correctCount = current.correct_count + (correct ? 1:0);
-  const wrongCount = current.wrong_count + (correct ? 0:1);
-  const mastery = Math.max(0,Math.min(1,(correctCount-wrongCount*0.5)/Math.max(1,correctCount+wrongCount)));
-  db.prepare(`INSERT INTO user_word_reviews(user_id,word_id,correct_count,wrong_count,interval_step,mastery,last_reviewed_at,due_at)
-    VALUES(?,?,?,?,?,?,CURRENT_TIMESTAMP,?) ON CONFLICT(user_id,word_id) DO UPDATE SET correct_count=excluded.correct_count,wrong_count=excluded.wrong_count,interval_step=excluded.interval_step,mastery=excluded.mastery,last_reviewed_at=CURRENT_TIMESTAMP,due_at=excluded.due_at`).run(req.uid,id,correctCount,wrongCount,step,mastery,dueDate);
-  res.json({ ok:true,dueAt:dueDate,mastery,intervalDays:correct?intervals[step]:0 });
-}));
-app.get('/api/leaderboard', auth, wrap((req,res) => res.json(db.prepare("SELECT u.name,SUM(x.amount) xp FROM xp_events x JOIN users u ON u.id=x.user_id WHERE x.created_at>=datetime('now','-7 days') GROUP BY u.id ORDER BY xp DESC LIMIT 20").all())));
-app.get('/api/videos', auth, wrap((req,res) => {
-  const topicKey = req.query.topic;
-  const base = `SELECT v.* FROM video_clips v WHERE v.is_published=1`;
-  const clips = topicKey ? db.prepare(base+' AND v.topic_id=(SELECT id FROM topics WHERE key=?) ORDER BY v.id DESC').all(topicKey) : db.prepare(base+' ORDER BY v.id DESC LIMIT 50').all();
-  res.json({ videos:clips.map(v => ({...v,words:JSON.parse(v.words_json || '[]'),lines:db.prepare('SELECT id,line_order AS ord,start_seconds AS start,end_seconds AS end,text_en AS en,text_ar AS ar,target_word AS target FROM video_lines WHERE clip_id=? ORDER BY line_order').all(v.id)})) });
+  if (!Number.isSafeInteger(id) || typeof correct !== 'boolean') return res.status(400).json({ error: 'إجابة المراجعة غير صالحة.' });
+  if (!(await db.get('SELECT 1 FROM words WHERE id=?', [id]))) return res.status(404).json({ error: 'الكلمة غير موجودة.' });
+  const current = await db.get('SELECT interval_step,correct_count,wrong_count FROM user_word_reviews WHERE user_id=? AND word_id=?', [req.uid, id]) || { interval_step: 0, correct_count: 0, wrong_count: 0 };
+  const intervals = [1, 3, 7, 14, 30];
+  const step = correct ? Math.min(Number(current.interval_step) + 1, intervals.length - 1) : 0;
+  const dueDate = db.nowSql(correct ? intervals[step] * DAY_MS : 10 * 60 * 1000);
+  const correctCount = Number(current.correct_count) + (correct ? 1 : 0);
+  const wrongCount = Number(current.wrong_count) + (correct ? 0 : 1);
+  const mastery = Math.max(0, Math.min(1, (correctCount - wrongCount * 0.5) / Math.max(1, correctCount + wrongCount)));
+  const now = db.nowSql();
+  await db.run(
+    `INSERT INTO user_word_reviews(user_id,word_id,correct_count,wrong_count,interval_step,mastery,last_reviewed_at,due_at)
+     VALUES(?,?,?,?,?,?,?,?)
+     ON CONFLICT(user_id,word_id) DO UPDATE SET correct_count=excluded.correct_count,wrong_count=excluded.wrong_count,interval_step=excluded.interval_step,mastery=excluded.mastery,last_reviewed_at=excluded.last_reviewed_at,due_at=excluded.due_at`,
+    [req.uid, id, correctCount, wrongCount, step, mastery, now, dueDate]
+  );
+  res.json({ ok: true, dueAt: dueDate, mastery, intervalDays: correct ? intervals[step] : 0 });
 }));
 
-// Existing key-protected admin API retained; archived topics are hidden instead of destructively removed.
-app.get('/api/admin/topics', admin, wrap((req,res) => res.json({ topics:db.prepare('SELECT * FROM topics ORDER BY ord,id').all() })));
-app.post('/api/admin/topics', admin, wrap((req,res) => {
-  const topic=req.body;
-  if (!topic || !validKey(topic.key) || typeof topic.title!=='string' || !topic.title.trim() || !validateWords(topic.words) || (topic.level && !validLevel(topic.level))) return res.status(400).json({ error:'تحقق من المفتاح والعنوان والمستوى والكلمات.' });
-  const order=db.prepare('SELECT COALESCE(MAX(ord),-1)+1 AS n FROM topics').get().n;
-  db.transaction(() => addTopic({...topic,title:topic.title.trim()},order))();
-  res.status(201).json({ ok:true });
+app.get('/api/leaderboard', auth, wrap(async (req, res) => {
+  const rows = await db.all(
+    'SELECT u.name,SUM(x.amount) AS xp FROM xp_events x JOIN users u ON u.id=x.user_id WHERE x.created_at>=? GROUP BY u.id,u.name ORDER BY xp DESC LIMIT 20',
+    [db.nowSql(-7 * DAY_MS)]
+  );
+  res.json(rows.map(r => ({ name: r.name, xp: Number(r.xp || 0) })));
 }));
-app.put('/api/admin/topics/:key', admin, wrap((req,res) => {
-  const key=req.params.key, topic=db.prepare('SELECT id FROM topics WHERE key=?').get(key);
-  if (!topic) return res.status(404).json({error:'الدرس غير موجود.'});
-  const {title,emoji,level,objective,words,ord,is_published:isPublished}=req.body||{};
-  if (level!==undefined && !validLevel(level)) return res.status(400).json({error:'المستوى غير صالح.'});
-  if (words!==undefined && !validateWords(words)) return res.status(400).json({error:'قائمة الكلمات غير صالحة.'});
-  db.transaction(() => {
-    db.prepare('UPDATE topics SET title=COALESCE(?,title),emoji=COALESCE(?,emoji),level=COALESCE(?,level),objective=COALESCE(?,objective),ord=COALESCE(?,ord),is_published=COALESCE(?,is_published) WHERE id=?')
-      .run(title||null,emoji||null,level||null,objective===undefined?null:objective,ord===undefined?null:Number(ord),isPublished===undefined?null:(isPublished?1:0),topic.id);
+
+app.get('/api/videos', auth, wrap(async (req, res) => {
+  const topicKey = req.query.topic;
+  const base = 'SELECT v.* FROM video_clips v WHERE v.is_published=1';
+  const clips = topicKey
+    ? await db.all(base + ' AND v.topic_id=(SELECT id FROM topics WHERE key=?) ORDER BY v.id DESC', [topicKey])
+    : await db.all(base + ' ORDER BY v.id DESC LIMIT 50');
+  const videos = [];
+  for (const v of clips) {
+    const lines = await db.all(
+      'SELECT id,line_order AS ord,start_seconds AS start,end_seconds AS end,text_en AS en,text_ar AS ar,target_word AS target FROM video_lines WHERE clip_id=? ORDER BY line_order',
+      [v.id]
+    );
+    videos.push({ ...v, words: JSON.parse(v.words_json || '[]'), lines });
+  }
+  res.json({ videos });
+}));
+
+// Admin APIs
+app.get('/api/admin/topics', admin, wrap(async (req, res) => res.json({ topics: await db.all('SELECT * FROM topics ORDER BY ord,id') })));
+app.post('/api/admin/topics', admin, wrap(async (req, res) => {
+  const topic = req.body;
+  if (!topic || !validKey(topic.key) || typeof topic.title !== 'string' || !topic.title.trim() || !validateWords(topic.words) || (topic.level && !validLevel(topic.level))) {
+    return res.status(400).json({ error: 'تحقق من المفتاح والعنوان والمستوى والكلمات.' });
+  }
+  const order = Number((await db.get('SELECT COALESCE(MAX(ord),-1)+1 AS n FROM topics'))?.n || 0);
+  await db.transaction(async tx => addTopic(tx, { ...topic, title: topic.title.trim() }, order));
+  res.status(201).json({ ok: true });
+}));
+
+app.put('/api/admin/topics/:key', admin, wrap(async (req, res) => {
+  const key = req.params.key;
+  const topic = await db.get('SELECT id FROM topics WHERE key=?', [key]);
+  if (!topic) return res.status(404).json({ error: 'الدرس غير موجود.' });
+  const { title, emoji, level, objective, words, ord, is_published: isPublished } = req.body || {};
+  if (level !== undefined && !validLevel(level)) return res.status(400).json({ error: 'المستوى غير صالح.' });
+  if (words !== undefined && !validateWords(words)) return res.status(400).json({ error: 'قائمة الكلمات غير صالحة.' });
+  await db.transaction(async tx => {
+    await tx.run(
+      'UPDATE topics SET title=COALESCE(?,title),emoji=COALESCE(?,emoji),level=COALESCE(?,level),objective=COALESCE(?,objective),ord=COALESCE(?,ord),is_published=COALESCE(?,is_published) WHERE id=?',
+      [title || null, emoji || null, level || null, objective === undefined ? null : objective, ord === undefined ? null : Number(ord), isPublished === undefined ? null : (isPublished ? 1 : 0), topic.id]
+    );
     if (words) {
-      const add=db.prepare('INSERT INTO words(topic_id,en,ar,def_ar,emoji,sent_en,sent_ar,ord,audio_url) VALUES(?,?,?,?,?,?,?,?,?)');
-      const update=db.prepare('UPDATE words SET ar=?,def_ar=?,emoji=?,sent_en=?,sent_ar=?,audio_url=? WHERE id=?');
-      words.forEach((w,i) => {
-        const existing=db.prepare('SELECT id FROM words WHERE topic_id=? AND en=? COLLATE NOCASE').get(topic.id,w[0]);
-        if(existing) update.run(w[1],w[2]||'',w[3]||'📘',w[4]||'',w[5]||'',w[6]||null,existing.id);
-        else add.run(topic.id,w[0],w[1],w[2]||'',w[3]||'📘',w[4]||'',w[5]||'',i,w[6]||null);
-      });
+      for (let i = 0; i < words.length; i++) {
+        const w = words[i];
+        const existing = await tx.get('SELECT id FROM words WHERE topic_id=? AND LOWER(en)=LOWER(?)', [topic.id, w[0]]);
+        if (existing) {
+          await tx.run('UPDATE words SET ar=?,def_ar=?,emoji=?,sent_en=?,sent_ar=?,audio_url=? WHERE id=?', [w[1], w[2] || '', w[3] || '📘', w[4] || '', w[5] || '', w[6] || null, existing.id]);
+        } else {
+          await tx.insert('INSERT INTO words(topic_id,en,ar,def_ar,emoji,sent_en,sent_ar,ord,audio_url) VALUES(?,?,?,?,?,?,?,?,?)', [topic.id, w[0], w[1], w[2] || '', w[3] || '📘', w[4] || '', w[5] || '', i, w[6] || null]);
+        }
+      }
     }
-  })();
-  res.json({ok:true});
+  });
+  res.json({ ok: true });
 }));
-app.delete('/api/admin/topics/:key', admin, wrap((req,res) => {
-  const result=db.prepare('UPDATE topics SET is_published=0 WHERE key=?').run(req.params.key);
-  if (!result.changes) return res.status(404).json({error:'الدرس غير موجود.'});
-  res.json({ok:true,archived:true});
+
+app.delete('/api/admin/topics/:key', admin, wrap(async (req, res) => {
+  const result = await db.run('UPDATE topics SET is_published=0 WHERE key=?', [req.params.key]);
+  if (!result.changes) return res.status(404).json({ error: 'الدرس غير موجود.' });
+  res.json({ ok: true, archived: true });
 }));
-function cleanClip(input) {
-  const c=input||{};
-  if (!String(c.title||'').trim() || !String(c.source||'').trim() || !String(c.url||'').trim() || !String(c.license||'').trim() || !validLevel(c.level||'A1')) throw new Error('بيانات الفيديو والترخيص والمستوى مطلوبة.');
-  let parsed; try { parsed=new URL(c.url); } catch (_) { throw new Error('رابط الفيديو غير صالح.'); }
+
+async function cleanClip(input) {
+  const c = input || {};
+  if (!String(c.title || '').trim() || !String(c.source || '').trim() || !String(c.url || '').trim() || !String(c.license || '').trim() || !validLevel(c.level || 'A1')) {
+    throw new Error('بيانات الفيديو والترخيص والمستوى مطلوبة.');
+  }
+  let parsed;
+  try { parsed = new URL(c.url); } catch (_) { throw new Error('رابط الفيديو غير صالح.'); }
   if (!['https:'].includes(parsed.protocol)) throw new Error('يجب استخدام رابط HTTPS.');
-  const words=Array.isArray(c.words)?c.words:[];
-  if (words.length>100 || !Array.isArray(c.lines||[])) throw new Error('بيانات الكلمات أو الجمل غير صالحة.');
-  return { title:String(c.title).trim().slice(0,200),source:String(c.source).trim().slice(0,120),url:parsed.toString(),license:String(c.license).trim().slice(0,300),duration:Number(c.duration)||null,start:Math.max(0,Number(c.start)||0),end:c.end==null?null:Math.max(0,Number(c.end)),level:c.level||'A1',words,defaultSpeed:[0.5,0.75,1,1.25].includes(Number(c.defaultSpeed))?Number(c.defaultSpeed):1,published:!!c.published,topicId:c.topicKey?db.prepare('SELECT id FROM topics WHERE key=?').get(c.topicKey)?.id||null:null,lines:c.lines||[] };
+  const words = Array.isArray(c.words) ? c.words : [];
+  if (words.length > 100 || !Array.isArray(c.lines || [])) throw new Error('بيانات الكلمات أو الجمل غير صالحة.');
+  const topicRow = c.topicKey ? await db.get('SELECT id FROM topics WHERE key=?', [c.topicKey]) : null;
+  return {
+    title: String(c.title).trim().slice(0, 200),
+    source: String(c.source).trim().slice(0, 120),
+    url: parsed.toString(),
+    license: String(c.license).trim().slice(0, 300),
+    duration: Number(c.duration) || null,
+    start: Math.max(0, Number(c.start) || 0),
+    end: c.end == null ? null : Math.max(0, Number(c.end)),
+    level: c.level || 'A1',
+    words,
+    defaultSpeed: [0.5, 0.75, 1, 1.25].includes(Number(c.defaultSpeed)) ? Number(c.defaultSpeed) : 1,
+    published: !!c.published,
+    topicId: topicRow?.id || null,
+    lines: c.lines || [],
+  };
 }
-app.get('/api/admin/videos', admin, wrap((req,res) => res.json({videos:db.prepare('SELECT * FROM video_clips ORDER BY id DESC').all()})));
-app.post('/api/admin/videos', admin, wrap((req,res) => {
-  let c; try { c=cleanClip(req.body); } catch(e) { return res.status(400).json({error:e.message}); }
-  const insert=db.prepare('INSERT INTO video_clips(topic_id,title,source,url,license,duration_seconds,start_seconds,end_seconds,level,words_json,default_speed,is_published) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)');
-  const id=db.transaction(() => {
-    const r=insert.run(c.topicId,c.title,c.source,c.url,c.license,c.duration,c.start,c.end,c.level,JSON.stringify(c.words),c.defaultSpeed,c.published?1:0);
-    const line=db.prepare('INSERT INTO video_lines(clip_id,line_order,start_seconds,end_seconds,text_en,text_ar,target_word) VALUES(?,?,?,?,?,?,?)');
-    c.lines.forEach((l,i) => { if(typeof l.en==='string' && typeof l.ar==='string') line.run(r.lastInsertRowid,i,Number(l.start)||null,Number(l.end)||null,l.en,l.ar,l.target||null); });
+
+app.get('/api/admin/videos', admin, wrap(async (req, res) => res.json({ videos: await db.all('SELECT * FROM video_clips ORDER BY id DESC') })));
+app.post('/api/admin/videos', admin, wrap(async (req, res) => {
+  let c;
+  try { c = await cleanClip(req.body); } catch (e) { return res.status(400).json({ error: e.message }); }
+  const id = await db.transaction(async tx => {
+    const r = await tx.insert(
+      'INSERT INTO video_clips(topic_id,title,source,url,license,duration_seconds,start_seconds,end_seconds,level,words_json,default_speed,is_published,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
+      [c.topicId, c.title, c.source, c.url, c.license, c.duration, c.start, c.end, c.level, JSON.stringify(c.words), c.defaultSpeed, c.published ? 1 : 0, db.nowSql(), db.nowSql()]
+    );
+    for (let i = 0; i < c.lines.length; i++) {
+      const l = c.lines[i];
+      if (typeof l.en === 'string' && typeof l.ar === 'string') {
+        await tx.insert('INSERT INTO video_lines(clip_id,line_order,start_seconds,end_seconds,text_en,text_ar,target_word) VALUES(?,?,?,?,?,?,?)', [r.lastInsertRowid, i, Number(l.start) || null, Number(l.end) || null, l.en, l.ar, l.target || null]);
+      }
+    }
     return r.lastInsertRowid;
-  })();
-  res.status(201).json({ok:true,id});
+  });
+  res.status(201).json({ ok: true, id });
 }));
-app.put('/api/admin/videos/:id', admin, wrap((req,res) => {
-  const id=Number(req.params.id); if(!Number.isSafeInteger(id)) return res.status(400).json({error:'معرّف غير صالح.'});
-  let c; try { c=cleanClip(req.body); } catch(e) { return res.status(400).json({error:e.message}); }
-  if(!db.prepare('SELECT id FROM video_clips WHERE id=?').get(id)) return res.status(404).json({error:'الفيديو غير موجود.'});
-  db.transaction(() => {
-    db.prepare('UPDATE video_clips SET topic_id=?,title=?,source=?,url=?,license=?,duration_seconds=?,start_seconds=?,end_seconds=?,level=?,words_json=?,default_speed=?,is_published=?,updated_at=CURRENT_TIMESTAMP WHERE id=?').run(c.topicId,c.title,c.source,c.url,c.license,c.duration,c.start,c.end,c.level,JSON.stringify(c.words),c.defaultSpeed,c.published?1:0,id);
-    db.prepare('DELETE FROM video_lines WHERE clip_id=?').run(id);
-    const line=db.prepare('INSERT INTO video_lines(clip_id,line_order,start_seconds,end_seconds,text_en,text_ar,target_word) VALUES(?,?,?,?,?,?,?)');
-    c.lines.forEach((l,i)=>{if(typeof l.en==='string'&&typeof l.ar==='string')line.run(id,i,Number(l.start)||null,Number(l.end)||null,l.en,l.ar,l.target||null);});
-  })(); res.json({ok:true});
+
+app.put('/api/admin/videos/:id', admin, wrap(async (req, res) => {
+  const id = Number(req.params.id);
+  if (!Number.isSafeInteger(id)) return res.status(400).json({ error: 'معرّف غير صالح.' });
+  let c;
+  try { c = await cleanClip(req.body); } catch (e) { return res.status(400).json({ error: e.message }); }
+  if (!(await db.get('SELECT id FROM video_clips WHERE id=?', [id]))) return res.status(404).json({ error: 'الفيديو غير موجود.' });
+  await db.transaction(async tx => {
+    await tx.run(
+      'UPDATE video_clips SET topic_id=?,title=?,source=?,url=?,license=?,duration_seconds=?,start_seconds=?,end_seconds=?,level=?,words_json=?,default_speed=?,is_published=?,updated_at=? WHERE id=?',
+      [c.topicId, c.title, c.source, c.url, c.license, c.duration, c.start, c.end, c.level, JSON.stringify(c.words), c.defaultSpeed, c.published ? 1 : 0, db.nowSql(), id]
+    );
+    await tx.run('DELETE FROM video_lines WHERE clip_id=?', [id]);
+    for (let i = 0; i < c.lines.length; i++) {
+      const l = c.lines[i];
+      if (typeof l.en === 'string' && typeof l.ar === 'string') {
+        await tx.insert('INSERT INTO video_lines(clip_id,line_order,start_seconds,end_seconds,text_en,text_ar,target_word) VALUES(?,?,?,?,?,?,?)', [id, i, Number(l.start) || null, Number(l.end) || null, l.en, l.ar, l.target || null]);
+      }
+    }
+  });
+  res.json({ ok: true });
 }));
-app.delete('/api/admin/videos/:id', admin, wrap((req,res) => { const result=db.prepare('DELETE FROM video_clips WHERE id=?').run(Number(req.params.id)); if(!result.changes)return res.status(404).json({error:'الفيديو غير موجود.'}); res.json({ok:true}); }));
-app.get('/api/admin/stats', admin, wrap((req,res) => res.json({users:db.prepare('SELECT COUNT(*) n FROM users').get().n,lessons:db.prepare('SELECT COUNT(*) n FROM lesson_attempts').get().n,topics:db.prepare('SELECT COUNT(*) n FROM topics WHERE is_published=1').get().n,videos:db.prepare('SELECT COUNT(*) n FROM video_clips WHERE is_published=1').get().n})));
+
+app.delete('/api/admin/videos/:id', admin, wrap(async (req, res) => {
+  const result = await db.run('DELETE FROM video_clips WHERE id=?', [Number(req.params.id)]);
+  if (!result.changes) return res.status(404).json({ error: 'الفيديو غير موجود.' });
+  res.json({ ok: true });
+}));
+
+app.get('/api/admin/stats', admin, wrap(async (req, res) => res.json({
+  users: Number((await db.get('SELECT COUNT(*) AS n FROM users'))?.n || 0),
+  lessons: Number((await db.get('SELECT COUNT(*) AS n FROM lesson_attempts'))?.n || 0),
+  topics: Number((await db.get('SELECT COUNT(*) AS n FROM topics WHERE is_published=1'))?.n || 0),
+  videos: Number((await db.get('SELECT COUNT(*) AS n FROM video_clips WHERE is_published=1'))?.n || 0),
+})));
 
 app.use('/api', (req, res) => res.status(404).json({ error: 'المسار غير موجود.' }));
-app.use(express.static(path.join(__dirname,'public'), { maxAge: production ? '1h' : 0 }));
-app.use((error,req,res,next) => {
+app.use(express.static(path.join(__dirname, 'public'), { maxAge: production ? '1h' : 0 }));
+app.use((error, req, res, next) => {
   console.error('[server error]', error?.message || error);
   if (res.headersSent) return next(error);
-  const status=error.status || (error.type==='entity.too.large'?413:500);
-  res.status(status).json({error:status===500?'حدث خطأ في الخادم.':error.message});
+  const status = error.status || (error.type === 'entity.too.large' ? 413 : 500);
+  res.status(status).json({ error: status === 500 ? 'حدث خطأ في الخادم.' : error.message });
 });
-const server=app.listen(PORT, '0.0.0.0', () => console.log(`Learn English listening on 0.0.0.0:${PORT}; Storage: ${DB_FILE}`));
-let shuttingDown = false;
-function shutdown(signal) {
-  if (shuttingDown) return;
-  shuttingDown = true;
-  console.log(`Received ${signal || 'shutdown'}, closing server...`);
-  const forceTimer = setTimeout(() => { try { db.close(); } catch (_) {} process.exit(1); }, 5000);
-  forceTimer.unref();
-  server.close(() => { clearTimeout(forceTimer); try { db.close(); } catch (_) {} process.exit(0); });
-  if (typeof server.closeAllConnections === 'function') server.closeAllConnections();
+
+if (process.argv.includes('--seed-only')) {
+  ready.then(async () => {
+    await db.close();
+    process.exit(0);
+  }).catch(async err => {
+    console.error('[seed error]', err);
+    await db.close();
+    process.exit(1);
+  });
+} else {
+  const server = app.listen(PORT, '0.0.0.0', () => console.log(`Learn English listening on 0.0.0.0:${PORT}; Engine: ${db.engine}`));
+  let shuttingDown = false;
+  function shutdown(signal) {
+    if (shuttingDown) return;
+    shuttingDown = true;
+    console.log(`Received ${signal || 'shutdown'}, closing server...`);
+    const forceTimer = setTimeout(() => { db.close().finally(() => process.exit(1)); }, 5000);
+    forceTimer.unref();
+    server.close(() => { clearTimeout(forceTimer); db.close().finally(() => process.exit(0)); });
+    if (typeof server.closeAllConnections === 'function') server.closeAllConnections();
+  }
+  process.on('SIGTERM', () => shutdown('SIGTERM'));
+  process.on('SIGINT', () => shutdown('SIGINT'));
+  process.on('unhandledRejection', reason => console.error('[unhandledRejection]', reason?.message || reason));
+  process.on('uncaughtException', err => { console.error('[uncaughtException]', err?.message || err); shutdown('uncaughtException'); });
+  module.exports = { app, db, server, ready };
 }
-process.on('SIGTERM', () => shutdown('SIGTERM'));
-process.on('SIGINT', () => shutdown('SIGINT'));
-process.on('unhandledRejection', reason => console.error('[unhandledRejection]', reason?.message || reason));
-process.on('uncaughtException', err => { console.error('[uncaughtException]', err?.message || err); shutdown('uncaughtException'); });
-module.exports = { app, db, server };

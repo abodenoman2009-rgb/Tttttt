@@ -1,0 +1,109 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidUserPrivateProfile(data, userId) {
+      return data.keys().hasAll(['uid', 'email', 'name', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'email', 'name', 'createdAt', 'updatedAt'])
+        && data.uid is string && data.uid.size() >= 1 && data.uid.size() <= 128 && data.uid == userId && data.uid.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 254
+        && data.name is string && data.name.size() >= 0 && data.name.size() <= 80
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidUserProgressState(data, userId) {
+      return data.keys().hasAll([
+        'uid', 'currentLevel', 'currentTab', 'currentLessonKey', 'currentStepIndex',
+        'lastCompletedLessonKey', 'lastCompletedScore', 'xp', 'streak',
+        'completedLessonsCount', 'done', 'savedWords',
+        'voiceGender', 'voiceSpeed', 'voiceAccent', 'createdAt', 'updatedAt'
+      ])
+      && data.keys().hasOnly([
+        'uid', 'currentLevel', 'currentTab', 'currentLessonKey', 'currentStepIndex',
+        'lastCompletedLessonKey', 'lastCompletedScore', 'xp', 'streak',
+        'completedLessonsCount', 'done', 'savedWords',
+        'voiceGender', 'voiceSpeed', 'voiceAccent', 'createdAt', 'updatedAt'
+      ])
+      && data.uid is string && data.uid.size() >= 1 && data.uid.size() <= 128 && data.uid == userId && data.uid.matches('^[a-zA-Z0-9_\\-]+$')
+      && data.currentLevel is string && data.currentLevel.size() == 2 && data.currentLevel in ['A1', 'A2', 'B1', 'B2', 'C1', 'C2']
+      && data.currentTab is string && data.currentTab.size() <= 16 && data.currentTab in ['learn', 'shadow', 'practice', 'feed', 'chat']
+      && data.currentLessonKey is string && data.currentLessonKey.size() <= 64
+      && data.currentStepIndex is int && data.currentStepIndex >= 0 && data.currentStepIndex <= 500
+      && data.lastCompletedLessonKey is string && data.lastCompletedLessonKey.size() <= 64
+      && data.lastCompletedScore is int && data.lastCompletedScore >= 0 && data.lastCompletedScore <= 100
+      && data.xp is int && data.xp >= 0 && data.xp <= 10000000
+      && data.streak is int && data.streak >= 0 && data.streak <= 100000
+      && data.completedLessonsCount is int && data.completedLessonsCount >= 0 && data.completedLessonsCount <= 10000
+      && data.done is map && data.done.size() <= 1000
+      && data.savedWords is list && data.savedWords.size() <= 500 && (data.savedWords.size() == 0 || data.savedWords[0] is string)
+      && data.voiceGender is string && data.voiceGender.size() <= 10 && data.voiceGender in ['female', 'male']
+      && data.voiceSpeed is number && data.voiceSpeed >= 0.5 && data.voiceSpeed <= 1.5
+      && data.voiceAccent is string && data.voiceAccent.size() <= 10 && data.voiceAccent in ['en-US', 'en-GB']
+      && data.createdAt is timestamp
+      && data.updatedAt is timestamp;
+    }
+
+    match /users/{userId}/private/{docId} {
+      allow get: if isValidId(userId) && isValidId(docId) && docId == 'profile' && isOwner(userId);
+      allow list: if false;
+      allow create: if isValidId(userId) && isValidId(docId) && docId == 'profile'
+        && isOwner(userId)
+        && isValidUserPrivateProfile(incoming(), userId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(userId) && isValidId(docId) && docId == 'profile'
+        && isOwner(userId)
+        && isValidUserPrivateProfile(incoming(), userId)
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['email', 'name', 'updatedAt']);
+      allow delete: if false;
+    }
+
+    match /users/{userId}/progress/{docId} {
+      allow get: if isValidId(userId) && isValidId(docId) && docId == 'state' && isOwner(userId);
+      allow list: if false;
+      allow create: if isValidId(userId) && isValidId(docId) && docId == 'state'
+        && isOwner(userId)
+        && isValidUserProgressState(incoming(), userId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(userId) && isValidId(docId) && docId == 'state'
+        && isOwner(userId)
+        && isValidUserProgressState(incoming(), userId)
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          incoming().diff(existing()).affectedKeys().hasOnly(['currentLevel', 'currentTab', 'currentLessonKey', 'currentStepIndex', 'voiceGender', 'voiceSpeed', 'voiceAccent', 'updatedAt'])
+          || incoming().diff(existing()).affectedKeys().hasOnly(['currentLevel', 'currentTab', 'currentLessonKey', 'currentStepIndex', 'lastCompletedLessonKey', 'lastCompletedScore', 'xp', 'streak', 'completedLessonsCount', 'done', 'savedWords', 'voiceGender', 'voiceSpeed', 'voiceAccent', 'updatedAt'])
+        );
+      allow delete: if false;
+    }
+  }
+}

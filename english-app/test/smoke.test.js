@@ -344,3 +344,222 @@ test('auth: validation, duplicate check, forgot/reset password, and Google RS256
   assert.equal(adminStats.body.users, 2);
 });
 
+test('persistent HttpOnly cookies, refresh rotation across restart, progression locks, and two-account isolated progress', async t => {
+  const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'learn-english-persist-'));
+  const dbFile = path.join(temp, 'persist.db');
+  const startServer = async port => {
+    const child = spawn(process.execPath, ['server.js'], {
+      cwd: root,
+      env: {
+        ...process.env,
+        NODE_ENV: 'test',
+        PORT: String(port),
+        DB_FILE: dbFile,
+        // Intentionally NO fixed JWT_SECRET so restart exercises DB-backed refresh rotation across new server secret
+        JWT_SECRET: '',
+        ADMIN_KEY: 'test-admin-key-long-enough',
+      },
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+    let logs = '';
+    child.stdout.on('data', x => logs += x);
+    child.stderr.on('data', x => logs += x);
+    let healthy = false;
+    for (let i = 0; i < 60; i++) {
+      try {
+        if ((await request(port, '/api/health')).status === 200) { healthy = true; break; }
+      } catch (_) {}
+      await new Promise(r => setTimeout(r, 100));
+    }
+    assert.equal(healthy, true, logs);
+    return child;
+  };
+
+  const extractCookies = setCookieHeader => {
+    const map = {};
+    for (const raw of (setCookieHeader || [])) {
+      const [nv] = raw.split(';');
+      const eq = nv.indexOf('=');
+      if (eq > 0) map[nv.slice(0, eq).trim()] = nv.slice(eq + 1).trim();
+    }
+    return map;
+  };
+  const cookieHeader = jar => Object.entries(jar).filter(([, v]) => v).map(([k, v]) => `${k}=${v}`).join('; ');
+
+  const port1 = 5100 + Math.floor(Math.random() * 500);
+  let child1 = await startServer(port1);
+  t.after(() => {
+    try { child1?.kill('SIGTERM'); } catch (_) {}
+    fs.rmSync(temp, { recursive: true, force: true });
+  });
+
+  // 1. HTTPS proxy header emits HttpOnly; Secure; SameSite=None; Partitioned cookies
+  const regA = await request(port1, '/api/register', {
+    method: 'POST',
+    headers: { 'x-forwarded-proto': 'https', 'x-requested-with': 'XMLHttpRequest' },
+    body: { email: 'usera@example.test', password: 'PasswordA123!', confirmPassword: 'PasswordA123!', name: 'User Alpha', remember: true },
+  });
+  assert.equal(regA.status, 201);
+  const rawSetCookiesA = regA.headers['set-cookie'] || [];
+  assert.ok(rawSetCookiesA.some(c => c.startsWith('le_at=') && /HttpOnly/i.test(c) && /Secure/i.test(c) && /SameSite=None/i.test(c) && /Partitioned/i.test(c)));
+  assert.ok(rawSetCookiesA.some(c => c.startsWith('le_rt=') && /Max-Age=31536000/i.test(c) && /HttpOnly/i.test(c)));
+  let jarA = extractCookies(rawSetCookiesA);
+
+  // Determine ordered A1 lessons
+  const courseA = await request(port1, '/api/course', {
+    headers: { cookie: cookieHeader(jarA), 'x-requested-with': 'XMLHttpRequest' },
+  });
+  assert.equal(courseA.status, 200);
+  const a1Keys = Object.entries(courseA.body.topics).filter(([, v]) => v.level === 'A1').map(([k]) => k);
+  const b2Key = Object.entries(courseA.body.topics).find(([, v]) => v.level === 'B2')[0];
+
+  // 2. Progression locks: User A cannot skip ahead to lesson 10 or level B2
+  const skipLesson = await request(port1, `/api/lessons/${a1Keys[9]}/complete`, {
+    method: 'POST',
+    headers: { cookie: cookieHeader(jarA), 'x-requested-with': 'XMLHttpRequest' },
+    body: { score: 100 },
+  });
+  assert.equal(skipLesson.status, 403);
+  const skipLevel = await request(port1, '/api/me', {
+    method: 'PATCH',
+    headers: { cookie: cookieHeader(jarA), 'x-requested-with': 'XMLHttpRequest' },
+    body: { level: 'B2' },
+  });
+  assert.equal(skipLevel.status, 403);
+  const skipLevelLesson = await request(port1, `/api/lessons/${b2Key}/complete`, {
+    method: 'POST',
+    headers: { cookie: cookieHeader(jarA), 'x-requested-with': 'XMLHttpRequest' },
+    body: { score: 100 },
+  });
+  assert.equal(skipLevelLesson.status, 403);
+
+  // User A completes lesson 0 and lesson 1, and leaves checkpoint at lesson 2 step 4
+  const cA0 = await request(port1, `/api/lessons/${a1Keys[0]}/complete`, {
+    method: 'POST',
+    headers: { cookie: cookieHeader(jarA), 'x-requested-with': 'XMLHttpRequest' },
+    body: { score: 90, attemptId: 'a-0' },
+  });
+  assert.equal(cA0.status, 200);
+  const cA1 = await request(port1, `/api/lessons/${a1Keys[1]}/complete`, {
+    method: 'POST',
+    headers: { cookie: cookieHeader(jarA), 'x-requested-with': 'XMLHttpRequest' },
+    body: { score: 100, attemptId: 'a-1' },
+  });
+  assert.equal(cA1.status, 200);
+  const stA = await request(port1, '/api/progress/state', {
+    method: 'PUT',
+    headers: { cookie: cookieHeader(jarA), 'x-requested-with': 'XMLHttpRequest' },
+    body: { currentLevel: 'A1', currentTab: 'learn', currentLessonKey: a1Keys[2], currentStepIndex: 4 },
+  });
+  assert.equal(stA.status, 200);
+
+  // 3. Register User B independently (Account B) & complete ONLY lesson 0 with score 67
+  const regB = await request(port1, '/api/register', {
+    method: 'POST',
+    headers: { 'x-requested-with': 'XMLHttpRequest' },
+    body: { email: 'userb@example.test', password: 'PasswordB123!', confirmPassword: 'PasswordB123!', name: 'User Beta', remember: true },
+  });
+  assert.equal(regB.status, 201);
+  let jarB = extractCookies(regB.headers['set-cookie']);
+  const cB0 = await request(port1, `/api/lessons/${a1Keys[0]}/complete`, {
+    method: 'POST',
+    headers: { cookie: cookieHeader(jarB), 'x-requested-with': 'XMLHttpRequest' },
+    body: { score: 67, attemptId: 'b-0' },
+  });
+  assert.equal(cB0.status, 200);
+
+  // 4. Restart server on the same DB_FILE (simulating device/browser close + server restart)
+  child1.kill('SIGTERM');
+  await new Promise(r => setTimeout(r, 200));
+  const port2 = 5600 + Math.floor(Math.random() * 500);
+  child1 = await startServer(port2);
+
+  // Keep ONLY le_rt (drop expired/old le_at) -> session auto-restores via refresh rotation
+  const oldRtA = jarA.le_rt;
+  const sessRestoreA = await request(port2, '/api/auth/session', {
+    headers: { cookie: `le_rt=${oldRtA}` },
+  });
+  assert.equal(sessRestoreA.status, 200);
+  assert.equal(sessRestoreA.body.authenticated, true);
+  assert.equal(sessRestoreA.body.restored, true);
+  jarA = extractCookies(sessRestoreA.headers['set-cookie']);
+  assert.ok(jarA.le_at && jarA.le_rt && jarA.le_rt !== oldRtA);
+
+  // Verify User A progress fully preserved after restart
+  const meA = await request(port2, '/api/me', {
+    headers: { cookie: cookieHeader(jarA), 'x-requested-with': 'XMLHttpRequest' },
+  });
+  assert.equal(meA.status, 200);
+  assert.equal(meA.body.name, 'User Alpha');
+  assert.equal(meA.body.completedLessonsCount, 2);
+  assert.equal(meA.body.currentLessonKey, a1Keys[2]);
+  assert.equal(meA.body.currentStepIndex, 4);
+  assert.equal(meA.body.lastCompletedLessonKey, a1Keys[1]);
+  assert.equal(meA.body.lastCompletedScore, 100);
+  assert.ok(meA.body.xp > 0);
+
+  // Verify User B remains completely isolated & preserved
+  const sessRestoreB = await request(port2, '/api/auth/session', {
+    headers: { cookie: `le_rt=${jarB.le_rt}` },
+  });
+  assert.equal(sessRestoreB.body.authenticated, true);
+  jarB = extractCookies(sessRestoreB.headers['set-cookie']);
+  const meB = await request(port2, '/api/me', {
+    headers: { cookie: cookieHeader(jarB), 'x-requested-with': 'XMLHttpRequest' },
+  });
+  assert.equal(meB.status, 200);
+  assert.equal(meB.body.name, 'User Beta');
+  assert.equal(meB.body.completedLessonsCount, 1);
+  assert.equal(meB.body.lastCompletedLessonKey, a1Keys[0]);
+  assert.equal(meB.body.lastCompletedScore, 67);
+  assert.notEqual(meA.body.userId, meB.body.userId);
+  assert.notEqual(meA.body.xp, meB.body.xp);
+
+  // 5. Simulate logging in from a second device with User A credentials -> syncs identical state
+  const device2Login = await request(port2, '/api/login', {
+    method: 'POST',
+    headers: { 'x-requested-with': 'XMLHttpRequest' },
+    body: { email: 'usera@example.test', password: 'PasswordA123!', remember: true },
+  });
+  assert.equal(device2Login.status, 200);
+  const jarDevice2 = extractCookies(device2Login.headers['set-cookie']);
+  const meDevice2 = await request(port2, '/api/me', {
+    headers: { cookie: cookieHeader(jarDevice2), 'x-requested-with': 'XMLHttpRequest' },
+  });
+  assert.equal(meDevice2.body.completedLessonsCount, 2);
+  assert.equal(meDevice2.body.currentLessonKey, a1Keys[2]);
+  assert.equal(meDevice2.body.currentStepIndex, 4);
+
+  // Offline queue replay is idempotent (same attemptId does not double-award XP)
+  const syncReplay = await request(port2, '/api/progress/sync', {
+    method: 'POST',
+    headers: { cookie: cookieHeader(jarDevice2), 'x-requested-with': 'XMLHttpRequest' },
+    body: { completions: [{ lessonKey: a1Keys[1], score: 100, attemptId: 'a-1' }] },
+  });
+  assert.equal(syncReplay.status, 200);
+  assert.equal(syncReplay.body.me.xp, meA.body.xp);
+
+  // 6. Reuse detection on old rotated refresh token revokes User A's first session family
+  const replayRes = await request(port2, '/api/auth/refresh', {
+    method: 'POST',
+    headers: { cookie: `le_rt=${oldRtA}`, 'x-requested-with': 'XMLHttpRequest' },
+  });
+  assert.equal(replayRes.status, 401);
+  const familyRevokedCheck = await request(port2, '/api/auth/session', {
+    headers: { cookie: `le_rt=${jarA.le_rt}` },
+  });
+  assert.equal(familyRevokedCheck.body.authenticated, false);
+
+  // 7. Manual logout invalidates session on device 2 while keeping progress intact for future login
+  const logoutRes = await request(port2, '/api/logout', {
+    method: 'POST',
+    headers: { cookie: cookieHeader(jarDevice2), 'x-requested-with': 'XMLHttpRequest' },
+  });
+  assert.equal(logoutRes.status, 200);
+  const afterLogout = await request(port2, '/api/auth/session', {
+    headers: { cookie: `le_rt=${jarDevice2.le_rt}` },
+  });
+  assert.equal(afterLogout.body.authenticated, false);
+});
+
+
